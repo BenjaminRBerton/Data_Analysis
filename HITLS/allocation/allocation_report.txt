@@ -1,6 +1,6 @@
 --- MACHINE-READABLE SUMMARY (JSON) ---
 {
-  "generated": "2026-05-31",
+  "generated": "2026-06-18",
   "n_participants": 18,
   "participants": [
     "P02",
@@ -1262,7 +1262,7 @@
 ========================================================================
   TARC ALLOCATION REPORT
   N = 18 participants  |  62 choice tasks  |  24 fixed tasks
-  Generated: 2026-05-31
+  Generated: 2026-06-18
 ========================================================================
 
 ── OVERALL ALLOCATION (choice tasks only) ─────────────────────────────

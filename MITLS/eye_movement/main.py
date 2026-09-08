@@ -22,6 +22,12 @@ import argparse
 from pathlib import Path
 from datetime import datetime
 import time
+
+# Make the workspace root importable when this file is launched directly
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from MITLS.eye_movement.echo import *
 
 RUN_NUMBER = "TEST"

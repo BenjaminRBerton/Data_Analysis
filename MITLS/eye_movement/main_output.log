@@ -34033,3 +34033,1372 @@ Results saved to: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/output/run_TEST_results
 Analysis #0 completed at: 2026-02-16 11:29:26
 ================================================================================
 
+
+================================================================================
+ANALYSIS RUN #0
+Started at: 2026-07-18 08:37:30
+================================================================================
+
+
+================================================================================
+  Flight Simulation Data Analysis Pipeline
+Analysis Number: 0
+Working directory: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement
+Timestamp: 2026_07_18_08_37_30
+
+
+================================================================================
+  Creating Output Directory
+Output directory created: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_18_08_37_30
+Subdirectories: eye_movement, team-analyzer, trace_analyzer, workload_analyzer
+
+Skipping Cassandra clear - analyzing existing data in database
+
+
+================================================================================
+  Fetching Latest Run from Cassandra
+Connecting to Cassandra at 127.0.0.1:9042...
+❌ Error: ('Unable to connect to any servers', {'127.0.0.1:9042': ConnectionRefusedError(111, "Tried connecting to [('127.0.0.1', 9042)]. Last error: ECONNREFUSED")})
+Traceback (most recent call last):
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/main.py", line 358, in fetch_and_convert_cassandra_run
+    session = cluster.connect()
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 1740, in connect
+    self.control_connection.connect()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 3635, in connect
+    self._set_new_connection(self._reconnect_internal())
+                             ~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 3680, in _reconnect_internal
+    raise NoHostAvailable("Unable to connect to any servers", errors)
+cassandra.cluster.NoHostAvailable: ('Unable to connect to any servers', {'127.0.0.1:9042': ConnectionRefusedError(111, "Tried connecting to [('127.0.0.1', 9042)]. Last error: ECONNREFUSED")})
+
+⚠ Warning: Failed to fetch Cassandra data. Continuing with existing files...
+
+================================================================================
+  STEP 2: Cleaning Up Old Plots
+Removed 26 old plot files from analyzer directories.
+
+
+================================================================================
+  STEP 3: Copying Data Files
+Source directory: /home/cavok3/Desktop/DEV/QN-ACTR-XPlane 2022-03-06/out/production/QN workspace/HMI_1/Results
+
+✓ Copied: results_eye_movement.txt
+  → eye_movement/results_eye_movement.txt
+✓ Copied: trace.txt
+  → trace_analyzer/trace.txt
+✓ Copied: results_mental_workload.txt
+  → workload_analyzer/results_mental_workload.txt
+✓ Using existing team-analyzer CSV file:
+  → team-analyzer/scenario_summary.csv
+  → team-analyzer/task_summary.csv
+  → team-analyzer/cassandra_converted.csv
+
+4/4 files ready for analysis.
+
+================================================================================
+  STEP 4: Running Analysis Scripts
+Preparing task synchronization data...
+  CSV file: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/cassandra_converted.csv
+  Trace file: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/trace_analyzer/trace.txt
+  Parsed 11 task events from CSV
+
+Time Synchronization:
+  First task CSV time: 1771277282.008
+  First audio trace time: 5.400
+  Time offset: -1771277276.608s
+
+Saved 11 synchronized task events to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json
+
+
+================================================================================
+  Running: Eye Movement Analysis
+❌ ERROR: Script not found: eye_movement/eye-movement-analyzer.py
+
+⚠ Warning: Eye Movement Analysis did not complete successfully.
+Continuing with remaining analyses...
+
+
+================================================================================
+  Running: Trace Analysis
+Parsing trace_analyzer/trace.txt...
+Found 3 reward events
+
+Loading task events from /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json...
+Loaded 11 task events for plot annotation
+
+Successfully extracted 9 conflict resolution events.
+
+
+======================================================================
+TRACE ANALYSIS STATISTICS
+======================================================================
+Total conflict resolution events found: 9
+
+x-7-decide-crosscheck:
+  Utility (with noise):
+    Mean: -1.0294
+    Min:  -2.6193
+    Max:  0.2538
+  U without noise:
+    Mean: -0.5614
+    Min:  -1.5364
+    Max:  0.0000
+
+x-7-no-crosscheck:
+  Utility (with noise):
+    Mean: -1.0061
+    Min:  -3.6257
+    Max:  0.5288
+  U without noise:
+    Mean: -1.0542
+    Min:  -2.3720
+    Max:  0.0000
+======================================================================
+
+
+======================================================================
+EXPORTING SUMMARY METRICS
+======================================================================
+  → Summary metrics exported to: trace_analyzer/trace_summary.csv
+
+Generating plots...
+Plot saved as 'utility_comparison.png' and 'utility_comparison.eps'
+Plot saved as 'utility_with_without_noise.png' and 'utility_with_without_noise.eps'
+Plot saved as 'utility_all_comparison.png' and 'utility_all_comparison.eps'
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Trace Analysis completed successfully!
+
+================================================================================
+  Running: Mental Workload Analysis
+Loading workload data...
+Loaded 71 time points.
+
+Loaded 11 task events for plot annotation
+
+
+======================================================================
+WORKLOAD STATISTICS
+======================================================================
+Duration: 0.5s to 70.5s
+Total time points: 71
+
+Perceptual SubNetwork:
+  Mean: 0.121
+  Max:  0.367
+  Min:  0.000
+
+Cognitive SubNetwork:
+  Mean: 0.240
+  Max:  0.333
+  Min:  0.000
+
+Motor SubNetwork:
+  Mean: 0.120
+  Max:  0.500
+  Min:  0.000
+
+Overall Utilization:
+  Mean: 0.160
+  Max:  0.263
+  Min:  0.111
+
+Individual Module Peaks:
+  Vision:      0.340
+  Audio:       0.700
+  Production:  0.900
+  Declarative: 0.985
+  Imaginary:   0.600
+  Motor:       1.000
+  Speech:      0.200
+======================================================================
+
+======================================================================
+EXPORTING SUMMARY METRICS
+======================================================================
+  → Summary metrics exported to: workload_analyzer/workload_summary.csv
+
+Generating plots...
+Perceptual modules plot saved as 'workload_analyzer/workload_perceptual.png' and 'workload_analyzer/workload_perceptual.eps'
+Cognitive modules plot saved as 'workload_analyzer/workload_cognitive.png' and 'workload_analyzer/workload_cognitive.eps'
+Motor modules plot saved as 'workload_analyzer/workload_motor.png' and 'workload_analyzer/workload_motor.eps'
+Overall utilization plot saved as 'workload_analyzer/workload_overall.png' and 'workload_analyzer/workload_overall.eps'
+All subnetworks plot saved as 'workload_analyzer/workload_all_subnetworks.png' and 'workload_analyzer/workload_all_subnetworks.eps'
+
+All workload visualizations completed successfully!
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Mental Workload Analysis completed successfully!
+
+================================================================================
+  Running: Team Analysis
+================================================================================
+TEAM ANALYZER - TARS Agent Task Sequence
+================================================================================
+Loading data from: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/cassandra_converted.csv
+Found 11 TARS Agent state transitions
+Found 10 cognitive task start events
+Found 6 cognitive task end events (form-task-done)
+Using first event as start: Takeoff clearance
+Using last event as end: CAS
+Extracted 10 tasks between markers
+
+================================================================================
+TASK SEQUENCE ANALYSIS
+================================================================================
+Start time: 1771277282.008
+End time: 1771277347.909
+Total duration: 65.901 seconds
+Number of tasks: 10
+
+--------------------------------------------------------------------------------
+#    Task Object                    Value                     Duration (s)   
+--------------------------------------------------------------------------------
+1    Takeoff clearance              CONFIRM                   3.061          
+2    Pitot-Static Switch            PITOT-STATIC              8.257          
+3    ENGINE ANTI-ICE Switches       AS REQUIRED               8.236          
+4    WINDSHIELD ANTI-ICE Switches   AS REQUIRED               16.157         
+5    PAX SAFETY Switch              PAX SAFETY                6.260          
+6    LANDING Light Switch           AS DESIRED                5.107          
+7    ANTI-COLL Light Switch         ON                        6.264          
+8    EICAS                          CHECKED                   0.043          
+9    Winds                          CHECK                     6.261          
+10   Select Altitude                PRESET AS CLEARED         6.255          
+--------------------------------------------------------------------------------
+Total                                                        65.901         
+================================================================================
+
+STATISTICS:
+  Mean task duration: 6.590s
+  Median task duration: 6.261s
+  Min task duration: 0.043s
+  Max task duration: 16.157s
+  Std deviation: 3.937s
+================================================================================
+
+Generating FSM task duration bar chart...
+Bar chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_durations.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_durations.eps'
+
+================================================================================
+ANALYZING ACTIVE COGNITIVE TIME ON TASKS
+================================================================================
+
+Found 9 cognitive task start events
+Found 6 cognitive task end events
+
+================================================================================
+ACTIVE TIME ON TASK ANALYSIS (Cognitive Model Engagement)
+================================================================================
+Start time: 1771277282.008
+End time: 1771277347.909
+Total duration: 65.901 seconds
+Number of tasks: 10
+
+--------------------------------------------------------------------------------
+#    Task Object                    Value                     Active Time (s)
+--------------------------------------------------------------------------------
+1    Takeoff clearance              CONFIRM                   10.445         
+2    Pitot-Static Switch            PITOT-STATIC              14.175         
+3    ENGINE ANTI-ICE Switches       AS REQUIRED               7.715          
+4    ENGINE ANTI-ICE Switches       AS REQUIRED               4.560          
+5    WINDSHIELD ANTI-ICE Switches   AS REQUIRED               4.607          
+6    PAX SAFETY Switch              PAX SAFETY                7.465          
+7    LANDING Light Switch           AS DESIRED                3.157          
+8    ANTI-COLL Light Switch         ON                        3.207          
+9    Winds                          CHECK                     2.854          
+10   Select Altitude                PRESET AS CLEARED         5.720          
+--------------------------------------------------------------------------------
+Total Active Time                                            63.905         
+================================================================================
+
+STATISTICS:
+  Mean active task duration: 6.391s
+  Median active task duration: 5.163s
+  Min active task duration: 2.854s
+  Max active task duration: 14.175s
+  Std deviation: 3.464s
+================================================================================
+
+Generating active time bar chart...
+Active time bar chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/active_task_durations.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/active_task_durations.eps'
+Generating comparison chart...
+Comparison chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_duration_comparison.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_duration_comparison.eps'
+
+================================================================================
+ANALYZING COORDINATION OVERHEAD PER FSM STATE
+================================================================================
+Found 409 total cognitive productions
+
+
+================================================================================
+COORDINATION OVERHEAD PER FSM STATE
+================================================================================
+#    Task Object                    FSM Time (s)   Coord Time (s)   Coord %   
+--------------------------------------------------------------------------------
+1    Takeoff clearance              3.061          0.000            0.0       
+2    Pitot-Static Switch            8.257          1.051            12.7      
+3    ENGINE ANTI-ICE Switches       8.236          1.352            16.4      
+4    WINDSHIELD ANTI-ICE Switches   16.157         0.853            5.3       
+5    PAX SAFETY Switch              6.260          0.551            8.8       
+6    LANDING Light Switch           5.107          1.003            19.6      
+7    ANTI-COLL Light Switch         6.264          0.651            10.4      
+8    EICAS                          0.043          0.000            0.0       
+9    Winds                          6.261          0.802            12.8      
+10   Select Altitude                6.255          0.601            9.6       
+--------------------------------------------------------------------------------
+Total                                65.901         6.864            10.4      
+================================================================================
+
+SUMMARY:
+  Total FSM time: 65.901s
+  Total coordination time: 6.864s
+  Overall coordination overhead: 10.4% of FSM time
+  Total coordination sequences: 24
+  Total team-interaction productions: 124
+  Mean productions per sequence: 5.2
+================================================================================
+
+Generating coordination overhead chart...
+Coordination overhead chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead.eps'
+Coordination overhead percentage chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead_percentage.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead_percentage.eps'
+
+================================================================================
+ANALYZING TARS EXECUTION TIMES
+================================================================================
+Found 19 TARS timing events
+
+
+================================================================================
+CALCULATING JOINT ACTIVITY EFFICIENCY (JAE) METRICS
+================================================================================
+
+================================================================================
+JOINT ACTIVITY EFFICIENCY (JAE) ANALYSIS
+================================================================================
+Active Duration (AD) = Human Active Time + TARS Execution Time
+JAE = Estimated Duration (ED) / Active Duration (AD)
+
+--------------------------------------------------------------------------------
+#    Task Object                    Human (s)    TARS (s)     AD (s)      
+--------------------------------------------------------------------------------
+1    Takeoff clearance              10.445       3001.700     3012.145    
+2    Pitot-Static Switch            14.175       8001.130     8015.305    
+3    ENGINE ANTI-ICE Switches       7.715        0.320        8.035       
+4    WINDSHIELD ANTI-ICE Switches   4.560        0.310        4.870       
+5    PAX SAFETY Switch              4.607        6000.770     6005.377    
+6    LANDING Light Switch           7.465        0.330        7.795       
+7    ANTI-COLL Light Switch         3.157        6000.670     6003.827    
+8    EICAS                          3.207        0.040        3.247       
+9    Winds                          2.854        6000.470     6003.324    
+10   Select Altitude                5.720        6000.690     6006.410    
+--------------------------------------------------------------------------------
+Total                                63.905       35006.430    35070.335   
+================================================================================
+
+SCENARIO-LEVEL SUMMARY:
+  Total Human Active Time: 63.905s
+  Total TARS Execution Time: 35006.430s
+  Total Active Duration (AD): 35070.335s
+  Human contribution to AD: 0.2%
+  TARS contribution to AD: 99.8%
+
+NOTE: JAE-Data will be calculated in compare.py using minimum AD across runs
+      JAE-Theory requires theoretical optimal times per task type
+================================================================================
+
+
+================================================================================
+EXPORTING SUMMARY METRICS
+================================================================================
+Exported scenario summary to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/scenario_summary.csv
+Exported task-level metrics to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_summary.csv
+
+✓ Team analysis completed successfully!
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Team Analysis completed successfully!
+
+Task events saved to: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json
+
+================================================================================
+  Analysis Complete: 3/4 successful
+
+================================================================================
+  STEP 5: Copying Results to Output Directory
+⊘ Skipping eye_movement: No analysis results generated
+✓ Copied source: trace_analyzer/trace.txt
+  → trace_analyzer: 3 PNG, 3 EPS plots
+✓ Copied source: workload_analyzer/results_mental_workload.txt
+  → workload_analyzer: 5 PNG, 5 EPS plots
+✓ Copied source: team-analyzer/scenario_summary.csv
+✓ Copied source: team-analyzer/task_summary.csv
+✓ Copied source: team-analyzer/cassandra_converted.csv
+  → team-analyzer: 5 PNG, 5 EPS plots
+
+Total files copied to output: 31
+Output location: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_18_08_37_30
+
+
+================================================================================
+  SUMMARY
+Generated visualizations:
+
+trace_analyzer/:
+  ✓ utility_all_comparison.png
+  ✓ utility_comparison.png
+  ✓ utility_with_without_noise.png
+
+workload_analyzer/:
+  ✓ workload_all_subnetworks.png
+  ✓ workload_cognitive.png
+  ✓ workload_motor.png
+  ✓ workload_overall.png
+  ✓ workload_perceptual.png
+
+team-analyzer/:
+  ✓ active_task_durations.png
+  ✓ coordination_overhead.png
+  ✓ coordination_overhead_percentage.png
+  ✓ task_duration_comparison.png
+  ✓ task_durations.png
+
+Total plots generated: 13
+
+Results saved to: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_18_08_37_30
+
+⚠ Some analyses encountered issues. Please review the output above.
+
+Analysis #0 completed with errors at: 2026-07-18 08:38:03
+================================================================================
+
+
+Interrupt
+
+================================================================================
+ANALYSIS RUN #0
+Started at: 2026-07-22 18:14:48
+================================================================================
+
+
+================================================================================
+  Flight Simulation Data Analysis Pipeline
+Analysis Number: 0
+Working directory: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement
+Timestamp: 2026_07_22_18_14_48
+
+
+================================================================================
+  Creating Output Directory
+Output directory created: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_22_18_14_48
+Subdirectories: eye_movement, team-analyzer, trace_analyzer, workload_analyzer
+
+Skipping Cassandra clear - analyzing existing data in database
+
+
+================================================================================
+  Fetching Latest Run from Cassandra
+Connecting to Cassandra at 127.0.0.1:9042...
+❌ Error: ('Unable to connect to any servers', {'127.0.0.1:9042': ConnectionRefusedError(111, "Tried connecting to [('127.0.0.1', 9042)]. Last error: ECONNREFUSED")})
+Traceback (most recent call last):
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/main.py", line 358, in fetch_and_convert_cassandra_run
+    session = None
+    
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 1740, in connect
+    self.control_connection.connect()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 3635, in connect
+    self._set_new_connection(self._reconnect_internal())
+                             ~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 3680, in _reconnect_internal
+    raise NoHostAvailable("Unable to connect to any servers", errors)
+cassandra.cluster.NoHostAvailable: ('Unable to connect to any servers', {'127.0.0.1:9042': ConnectionRefusedError(111, "Tried connecting to [('127.0.0.1', 9042)]. Last error: ECONNREFUSED")})
+
+⚠ Warning: Failed to fetch Cassandra data. Continuing with existing files...
+
+================================================================================
+  STEP 2: Cleaning Up Old Plots
+Removed 26 old plot files from analyzer directories.
+
+
+================================================================================
+  STEP 3: Copying Data Files
+Source directory: /home/cavok3/Desktop/DEV/QN-ACTR-XPlane 2022-03-06/out/production/QN workspace/HMI_1/Results
+
+✓ Copied: results_eye_movement.txt
+  → eye_movement/results_eye_movement.txt
+✓ Copied: trace.txt
+  → trace_analyzer/trace.txt
+✓ Copied: results_mental_workload.txt
+  → workload_analyzer/results_mental_workload.txt
+✓ Using existing team-analyzer CSV file:
+  → team-analyzer/scenario_summary.csv
+  → team-analyzer/task_summary.csv
+  → team-analyzer/cassandra_converted.csv
+
+4/4 files ready for analysis.
+
+================================================================================
+  STEP 4: Running Analysis Scripts
+Preparing task synchronization data...
+  CSV file: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/cassandra_converted.csv
+  Trace file: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/trace_analyzer/trace.txt
+  Parsed 11 task events from CSV
+
+Time Synchronization:
+  First task CSV time: 1771277282.008
+  First audio trace time: 5.785
+  Time offset: -1771277276.223s
+
+Saved 11 synchronized task events to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json
+
+
+================================================================================
+  Running: Eye Movement Analysis
+❌ ERROR: Script not found: eye_movement/eye-movement-analyzer.py
+
+⚠ Warning: Eye Movement Analysis did not complete successfully.
+Continuing with remaining analyses...
+
+
+================================================================================
+  Running: Trace Analysis
+Parsing trace_analyzer/trace.txt...
+Found 4 reward events
+
+Loading task events from /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json...
+Loaded 11 task events for plot annotation
+
+Successfully extracted 10 conflict resolution events.
+
+
+======================================================================
+TRACE ANALYSIS STATISTICS
+======================================================================
+Total conflict resolution events found: 10
+
+x-7-decide-crosscheck:
+  Utility (with noise):
+    Mean: -2.2533
+    Min:  -5.4108
+    Max:  1.4916
+  U without noise:
+    Mean: -2.1591
+    Min:  -3.5985
+    Max:  0.0000
+
+x-7-no-crosscheck:
+  Utility (with noise):
+    Mean: -0.0293
+    Min:  -1.6667
+    Max:  1.1350
+  U without noise:
+    Mean: 0.6437
+    Min:  0.0000
+    Max:  0.7500
+======================================================================
+
+
+======================================================================
+EXPORTING SUMMARY METRICS
+======================================================================
+  → Summary metrics exported to: trace_analyzer/trace_summary.csv
+
+Generating plots...
+Plot saved as 'utility_comparison.png' and 'utility_comparison.eps'
+Plot saved as 'utility_with_without_noise.png' and 'utility_with_without_noise.eps'
+Plot saved as 'utility_all_comparison.png' and 'utility_all_comparison.eps'
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Trace Analysis completed successfully!
+
+================================================================================
+  Running: Mental Workload Analysis
+Loading workload data...
+Loaded 70 time points.
+
+Loaded 11 task events for plot annotation
+
+
+======================================================================
+WORKLOAD STATISTICS
+======================================================================
+Duration: 0.5s to 69.5s
+Total time points: 70
+
+Perceptual SubNetwork:
+  Mean: 0.123
+  Max:  0.458
+  Min:  0.000
+
+Cognitive SubNetwork:
+  Mean: 0.235
+  Max:  0.333
+  Min:  0.000
+
+Motor SubNetwork:
+  Mean: 0.118
+  Max:  0.500
+  Min:  0.000
+
+Overall Utilization:
+  Mean: 0.159
+  Max:  0.222
+  Min:  0.028
+
+Individual Module Peaks:
+  Vision:      0.400
+  Audio:       0.915
+  Production:  0.765
+  Declarative: 0.715
+  Imaginary:   0.600
+  Motor:       1.000
+  Speech:      0.200
+======================================================================
+
+======================================================================
+EXPORTING SUMMARY METRICS
+======================================================================
+  → Summary metrics exported to: workload_analyzer/workload_summary.csv
+
+Generating plots...
+Perceptual modules plot saved as 'workload_analyzer/workload_perceptual.png' and 'workload_analyzer/workload_perceptual.eps'
+Cognitive modules plot saved as 'workload_analyzer/workload_cognitive.png' and 'workload_analyzer/workload_cognitive.eps'
+Motor modules plot saved as 'workload_analyzer/workload_motor.png' and 'workload_analyzer/workload_motor.eps'
+Overall utilization plot saved as 'workload_analyzer/workload_overall.png' and 'workload_analyzer/workload_overall.eps'
+All subnetworks plot saved as 'workload_analyzer/workload_all_subnetworks.png' and 'workload_analyzer/workload_all_subnetworks.eps'
+
+All workload visualizations completed successfully!
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Mental Workload Analysis completed successfully!
+
+================================================================================
+  Running: Team Analysis
+================================================================================
+TEAM ANALYZER - TARS Agent Task Sequence
+================================================================================
+Loading data from: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/cassandra_converted.csv
+Found 11 TARS Agent state transitions
+Found 10 cognitive task start events
+Found 6 cognitive task end events (form-task-done)
+Using first event as start: Takeoff clearance
+Using last event as end: CAS
+Extracted 10 tasks between markers
+
+================================================================================
+TASK SEQUENCE ANALYSIS
+================================================================================
+Start time: 1771277282.008
+End time: 1771277347.909
+Total duration: 65.901 seconds
+Number of tasks: 10
+
+--------------------------------------------------------------------------------
+#    Task Object                    Value                     Duration (s)   
+--------------------------------------------------------------------------------
+1    Takeoff clearance              CONFIRM                   3.061          
+2    Pitot-Static Switch            PITOT-STATIC              8.257          
+3    ENGINE ANTI-ICE Switches       AS REQUIRED               8.236          
+4    WINDSHIELD ANTI-ICE Switches   AS REQUIRED               16.157         
+5    PAX SAFETY Switch              PAX SAFETY                6.260          
+6    LANDING Light Switch           AS DESIRED                5.107          
+7    ANTI-COLL Light Switch         ON                        6.264          
+8    EICAS                          CHECKED                   0.043          
+9    Winds                          CHECK                     6.261          
+10   Select Altitude                PRESET AS CLEARED         6.255          
+--------------------------------------------------------------------------------
+Total                                                        65.901         
+================================================================================
+
+STATISTICS:
+  Mean task duration: 6.590s
+  Median task duration: 6.261s
+  Min task duration: 0.043s
+  Max task duration: 16.157s
+  Std deviation: 3.937s
+================================================================================
+
+Generating FSM task duration bar chart...
+Bar chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_durations.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_durations.eps'
+
+================================================================================
+ANALYZING ACTIVE COGNITIVE TIME ON TASKS
+================================================================================
+
+Found 9 cognitive task start events
+Found 6 cognitive task end events
+
+================================================================================
+ACTIVE TIME ON TASK ANALYSIS (Cognitive Model Engagement)
+================================================================================
+Start time: 1771277282.008
+End time: 1771277347.909
+Total duration: 65.901 seconds
+Number of tasks: 10
+
+--------------------------------------------------------------------------------
+#    Task Object                    Value                     Active Time (s)
+--------------------------------------------------------------------------------
+1    Takeoff clearance              CONFIRM                   10.445         
+2    Pitot-Static Switch            PITOT-STATIC              14.175         
+3    ENGINE ANTI-ICE Switches       AS REQUIRED               7.715          
+4    ENGINE ANTI-ICE Switches       AS REQUIRED               4.560          
+5    WINDSHIELD ANTI-ICE Switches   AS REQUIRED               4.607          
+6    PAX SAFETY Switch              PAX SAFETY                7.465          
+7    LANDING Light Switch           AS DESIRED                3.157          
+8    ANTI-COLL Light Switch         ON                        3.207          
+9    Winds                          CHECK                     2.854          
+10   Select Altitude                PRESET AS CLEARED         5.720          
+--------------------------------------------------------------------------------
+Total Active Time                                            63.905         
+================================================================================
+
+STATISTICS:
+  Mean active task duration: 6.391s
+  Median active task duration: 5.163s
+  Min active task duration: 2.854s
+  Max active task duration: 14.175s
+  Std deviation: 3.464s
+================================================================================
+
+Generating active time bar chart...
+Active time bar chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/active_task_durations.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/active_task_durations.eps'
+Generating comparison chart...
+Comparison chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_duration_comparison.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_duration_comparison.eps'
+
+================================================================================
+ANALYZING COORDINATION OVERHEAD PER FSM STATE
+================================================================================
+Found 409 total cognitive productions
+
+
+================================================================================
+COORDINATION OVERHEAD PER FSM STATE
+================================================================================
+#    Task Object                    FSM Time (s)   Coord Time (s)   Coord %   
+--------------------------------------------------------------------------------
+1    Takeoff clearance              3.061          0.000            0.0       
+2    Pitot-Static Switch            8.257          1.051            12.7      
+3    ENGINE ANTI-ICE Switches       8.236          1.352            16.4      
+4    WINDSHIELD ANTI-ICE Switches   16.157         0.853            5.3       
+5    PAX SAFETY Switch              6.260          0.551            8.8       
+6    LANDING Light Switch           5.107          1.003            19.6      
+7    ANTI-COLL Light Switch         6.264          0.651            10.4      
+8    EICAS                          0.043          0.000            0.0       
+9    Winds                          6.261          0.802            12.8      
+10   Select Altitude                6.255          0.601            9.6       
+--------------------------------------------------------------------------------
+Total                                65.901         6.864            10.4      
+================================================================================
+
+SUMMARY:
+  Total FSM time: 65.901s
+  Total coordination time: 6.864s
+  Overall coordination overhead: 10.4% of FSM time
+  Total coordination sequences: 24
+  Total team-interaction productions: 124
+  Mean productions per sequence: 5.2
+================================================================================
+
+Generating coordination overhead chart...
+Coordination overhead chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead.eps'
+Coordination overhead percentage chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead_percentage.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead_percentage.eps'
+
+================================================================================
+ANALYZING TARS EXECUTION TIMES
+================================================================================
+Found 19 TARS timing events
+
+
+================================================================================
+CALCULATING JOINT ACTIVITY EFFICIENCY (JAE) METRICS
+================================================================================
+
+================================================================================
+JOINT ACTIVITY EFFICIENCY (JAE) ANALYSIS
+================================================================================
+Active Duration (AD) = Human Active Time + TARS Execution Time
+JAE = Estimated Duration (ED) / Active Duration (AD)
+
+--------------------------------------------------------------------------------
+#    Task Object                    Human (s)    TARS (s)     AD (s)      
+--------------------------------------------------------------------------------
+1    Takeoff clearance              10.445       3001.700     3012.145    
+2    Pitot-Static Switch            14.175       8001.130     8015.305    
+3    ENGINE ANTI-ICE Switches       7.715        0.320        8.035       
+4    WINDSHIELD ANTI-ICE Switches   4.560        0.310        4.870       
+5    PAX SAFETY Switch              4.607        6000.770     6005.377    
+6    LANDING Light Switch           7.465        0.330        7.795       
+7    ANTI-COLL Light Switch         3.157        6000.670     6003.827    
+8    EICAS                          3.207        0.040        3.247       
+9    Winds                          2.854        6000.470     6003.324    
+10   Select Altitude                5.720        6000.690     6006.410    
+--------------------------------------------------------------------------------
+Total                                63.905       35006.430    35070.335   
+================================================================================
+
+SCENARIO-LEVEL SUMMARY:
+  Total Human Active Time: 63.905s
+  Total TARS Execution Time: 35006.430s
+  Total Active Duration (AD): 35070.335s
+  Human contribution to AD: 0.2%
+  TARS contribution to AD: 99.8%
+
+NOTE: JAE-Data will be calculated in compare.py using minimum AD across runs
+      JAE-Theory requires theoretical optimal times per task type
+================================================================================
+
+
+================================================================================
+EXPORTING SUMMARY METRICS
+================================================================================
+Exported scenario summary to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/scenario_summary.csv
+Exported task-level metrics to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_summary.csv
+
+✓ Team analysis completed successfully!
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Team Analysis completed successfully!
+
+Task events saved to: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json
+
+================================================================================
+  Analysis Complete: 3/4 successful
+
+================================================================================
+  STEP 5: Copying Results to Output Directory
+⊘ Skipping eye_movement: No analysis results generated
+✓ Copied source: trace_analyzer/trace.txt
+  → trace_analyzer: 3 PNG, 3 EPS plots
+✓ Copied source: workload_analyzer/results_mental_workload.txt
+  → workload_analyzer: 5 PNG, 5 EPS plots
+✓ Copied source: team-analyzer/scenario_summary.csv
+✓ Copied source: team-analyzer/task_summary.csv
+✓ Copied source: team-analyzer/cassandra_converted.csv
+  → team-analyzer: 5 PNG, 5 EPS plots
+
+Total files copied to output: 31
+Output location: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_22_18_14_48
+
+
+================================================================================
+  SUMMARY
+Generated visualizations:
+
+trace_analyzer/:
+  ✓ utility_all_comparison.png
+  ✓ utility_comparison.png
+  ✓ utility_with_without_noise.png
+
+workload_analyzer/:
+  ✓ workload_all_subnetworks.png
+  ✓ workload_cognitive.png
+  ✓ workload_motor.png
+  ✓ workload_overall.png
+  ✓ workload_perceptual.png
+
+team-analyzer/:
+  ✓ active_task_durations.png
+  ✓ coordination_overhead.png
+  ✓ coordination_overhead_percentage.png
+  ✓ task_duration_comparison.png
+  ✓ task_durations.png
+
+Total plots generated: 13
+
+Results saved to: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_22_18_14_48
+
+⚠ Some analyses encountered issues. Please review the output above.
+
+Analysis #0 completed with errors at: 2026-07-22 18:15:17
+================================================================================
+
+
+================================================================================
+ANALYSIS RUN #0
+Started at: 2026-07-22 18:22:18
+================================================================================
+
+
+================================================================================
+  Flight Simulation Data Analysis Pipeline
+Analysis Number: 0
+Working directory: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement
+Timestamp: 2026_07_22_18_22_18
+
+
+================================================================================
+  Creating Output Directory
+Output directory created: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_22_18_22_18
+Subdirectories: eye_movement, team-analyzer, trace_analyzer, workload_analyzer
+
+Skipping Cassandra clear - analyzing existing data in database
+
+
+================================================================================
+  Fetching Latest Run from Cassandra
+Connecting to Cassandra at 127.0.0.1:9042...
+❌ Error: ('Unable to connect to any servers', {'127.0.0.1:9042': ConnectionRefusedError(111, "Tried connecting to [('127.0.0.1', 9042)]. Last error: ECONNREFUSED")})
+Traceback (most recent call last):
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/main.py", line 358, in fetch_and_convert_cassandra_run
+    session = None
+    
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 1740, in connect
+    self.control_connection.connect()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 3635, in connect
+    self._set_new_connection(self._reconnect_internal())
+                             ~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/cavok3/Desktop/DEV/DATA_ANALYSIS/.venv/lib64/python3.14/site-packages/cassandra/cluster.py", line 3680, in _reconnect_internal
+    raise NoHostAvailable("Unable to connect to any servers", errors)
+cassandra.cluster.NoHostAvailable: ('Unable to connect to any servers', {'127.0.0.1:9042': ConnectionRefusedError(111, "Tried connecting to [('127.0.0.1', 9042)]. Last error: ECONNREFUSED")})
+
+⚠ Warning: Failed to fetch Cassandra data. Continuing with existing files...
+
+================================================================================
+  STEP 2: Cleaning Up Old Plots
+Removed 26 old plot files from analyzer directories.
+
+
+================================================================================
+  STEP 3: Copying Data Files
+Source directory: /home/cavok3/Desktop/DEV/QN-ACTR-XPlane 2022-03-06/out/production/QN workspace/HMI_1/Results
+
+✓ Copied: results_eye_movement.txt
+  → eye_movement/results_eye_movement.txt
+✓ Copied: trace.txt
+  → trace_analyzer/trace.txt
+✓ Copied: results_mental_workload.txt
+  → workload_analyzer/results_mental_workload.txt
+✓ Using existing team-analyzer CSV file:
+  → team-analyzer/scenario_summary.csv
+  → team-analyzer/task_summary.csv
+  → team-analyzer/cassandra_converted.csv
+
+4/4 files ready for analysis.
+
+================================================================================
+  STEP 4: Running Analysis Scripts
+Preparing task synchronization data...
+  CSV file: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/cassandra_converted.csv
+  Trace file: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/trace_analyzer/trace.txt
+  Parsed 11 task events from CSV
+
+Time Synchronization:
+  First task CSV time: 1771277282.008
+  First audio trace time: 5.785
+  Time offset: -1771277276.223s
+
+Saved 11 synchronized task events to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json
+
+
+================================================================================
+  Running: Eye Movement Analysis
+❌ ERROR: Script not found: eye_movement/eye-movement-analyzer.py
+
+⚠ Warning: Eye Movement Analysis did not complete successfully.
+Continuing with remaining analyses...
+
+
+================================================================================
+  Running: Trace Analysis
+Parsing trace_analyzer/trace.txt...
+Found 4 reward events
+
+Loading task events from /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json...
+Loaded 11 task events for plot annotation
+
+Successfully extracted 8 conflict resolution events.
+
+
+======================================================================
+TRACE ANALYSIS STATISTICS
+======================================================================
+Total conflict resolution events found: 8
+
+x-7-decide-crosscheck:
+  Utility (with noise):
+    Mean: -0.4137
+    Min:  -1.9563
+    Max:  0.9106
+  U without noise:
+    Mean: -0.0825
+    Min:  -0.3300
+    Max:  0.0000
+
+x-7-no-crosscheck:
+  Utility (with noise):
+    Mean: 0.1076
+    Min:  -1.7768
+    Max:  1.7670
+  U without noise:
+    Mean: -0.0785
+    Min:  -1.2084
+    Max:  0.7500
+======================================================================
+
+
+======================================================================
+EXPORTING SUMMARY METRICS
+======================================================================
+  → Summary metrics exported to: trace_analyzer/trace_summary.csv
+
+Generating plots...
+Plot saved as 'utility_comparison.png' and 'utility_comparison.eps'
+Plot saved as 'utility_with_without_noise.png' and 'utility_with_without_noise.eps'
+Plot saved as 'utility_all_comparison.png' and 'utility_all_comparison.eps'
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Trace Analysis completed successfully!
+
+================================================================================
+  Running: Mental Workload Analysis
+Loading workload data...
+Loaded 60 time points.
+
+Loaded 11 task events for plot annotation
+
+
+======================================================================
+WORKLOAD STATISTICS
+======================================================================
+Duration: 0.5s to 59.5s
+Total time points: 60
+
+Perceptual SubNetwork:
+  Mean: 0.136
+  Max:  0.510
+  Min:  0.000
+
+Cognitive SubNetwork:
+  Mean: 0.260
+  Max:  0.333
+  Min:  0.000
+
+Motor SubNetwork:
+  Mean: 0.077
+  Max:  0.500
+  Min:  0.000
+
+Overall Utilization:
+  Mean: 0.158
+  Max:  0.235
+  Min:  0.111
+
+Individual Module Peaks:
+  Vision:      0.345
+  Audio:       0.850
+  Production:  0.820
+  Declarative: 0.965
+  Imaginary:   0.600
+  Motor:       1.000
+  Speech:      0.200
+======================================================================
+
+======================================================================
+EXPORTING SUMMARY METRICS
+======================================================================
+  → Summary metrics exported to: workload_analyzer/workload_summary.csv
+
+Generating plots...
+Perceptual modules plot saved as 'workload_analyzer/workload_perceptual.png' and 'workload_analyzer/workload_perceptual.eps'
+Cognitive modules plot saved as 'workload_analyzer/workload_cognitive.png' and 'workload_analyzer/workload_cognitive.eps'
+Motor modules plot saved as 'workload_analyzer/workload_motor.png' and 'workload_analyzer/workload_motor.eps'
+Overall utilization plot saved as 'workload_analyzer/workload_overall.png' and 'workload_analyzer/workload_overall.eps'
+All subnetworks plot saved as 'workload_analyzer/workload_all_subnetworks.png' and 'workload_analyzer/workload_all_subnetworks.eps'
+
+All workload visualizations completed successfully!
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Mental Workload Analysis completed successfully!
+
+================================================================================
+  Running: Team Analysis
+================================================================================
+TEAM ANALYZER - TARS Agent Task Sequence
+================================================================================
+Loading data from: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/cassandra_converted.csv
+Found 11 TARS Agent state transitions
+Found 10 cognitive task start events
+Found 6 cognitive task end events (form-task-done)
+Using first event as start: Takeoff clearance
+Using last event as end: CAS
+Extracted 10 tasks between markers
+
+================================================================================
+TASK SEQUENCE ANALYSIS
+================================================================================
+Start time: 1771277282.008
+End time: 1771277347.909
+Total duration: 65.901 seconds
+Number of tasks: 10
+
+--------------------------------------------------------------------------------
+#    Task Object                    Value                     Duration (s)   
+--------------------------------------------------------------------------------
+1    Takeoff clearance              CONFIRM                   3.061          
+2    Pitot-Static Switch            PITOT-STATIC              8.257          
+3    ENGINE ANTI-ICE Switches       AS REQUIRED               8.236          
+4    WINDSHIELD ANTI-ICE Switches   AS REQUIRED               16.157         
+5    PAX SAFETY Switch              PAX SAFETY                6.260          
+6    LANDING Light Switch           AS DESIRED                5.107          
+7    ANTI-COLL Light Switch         ON                        6.264          
+8    EICAS                          CHECKED                   0.043          
+9    Winds                          CHECK                     6.261          
+10   Select Altitude                PRESET AS CLEARED         6.255          
+--------------------------------------------------------------------------------
+Total                                                        65.901         
+================================================================================
+
+STATISTICS:
+  Mean task duration: 6.590s
+  Median task duration: 6.261s
+  Min task duration: 0.043s
+  Max task duration: 16.157s
+  Std deviation: 3.937s
+================================================================================
+
+Generating FSM task duration bar chart...
+Bar chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_durations.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_durations.eps'
+
+================================================================================
+ANALYZING ACTIVE COGNITIVE TIME ON TASKS
+================================================================================
+
+Found 9 cognitive task start events
+Found 6 cognitive task end events
+
+================================================================================
+ACTIVE TIME ON TASK ANALYSIS (Cognitive Model Engagement)
+================================================================================
+Start time: 1771277282.008
+End time: 1771277347.909
+Total duration: 65.901 seconds
+Number of tasks: 10
+
+--------------------------------------------------------------------------------
+#    Task Object                    Value                     Active Time (s)
+--------------------------------------------------------------------------------
+1    Takeoff clearance              CONFIRM                   10.445         
+2    Pitot-Static Switch            PITOT-STATIC              14.175         
+3    ENGINE ANTI-ICE Switches       AS REQUIRED               7.715          
+4    ENGINE ANTI-ICE Switches       AS REQUIRED               4.560          
+5    WINDSHIELD ANTI-ICE Switches   AS REQUIRED               4.607          
+6    PAX SAFETY Switch              PAX SAFETY                7.465          
+7    LANDING Light Switch           AS DESIRED                3.157          
+8    ANTI-COLL Light Switch         ON                        3.207          
+9    Winds                          CHECK                     2.854          
+10   Select Altitude                PRESET AS CLEARED         5.720          
+--------------------------------------------------------------------------------
+Total Active Time                                            63.905         
+================================================================================
+
+STATISTICS:
+  Mean active task duration: 6.391s
+  Median active task duration: 5.163s
+  Min active task duration: 2.854s
+  Max active task duration: 14.175s
+  Std deviation: 3.464s
+================================================================================
+
+Generating active time bar chart...
+Active time bar chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/active_task_durations.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/active_task_durations.eps'
+Generating comparison chart...
+Comparison chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_duration_comparison.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_duration_comparison.eps'
+
+================================================================================
+ANALYZING COORDINATION OVERHEAD PER FSM STATE
+================================================================================
+Found 409 total cognitive productions
+
+
+================================================================================
+COORDINATION OVERHEAD PER FSM STATE
+================================================================================
+#    Task Object                    FSM Time (s)   Coord Time (s)   Coord %   
+--------------------------------------------------------------------------------
+1    Takeoff clearance              3.061          0.000            0.0       
+2    Pitot-Static Switch            8.257          1.051            12.7      
+3    ENGINE ANTI-ICE Switches       8.236          1.352            16.4      
+4    WINDSHIELD ANTI-ICE Switches   16.157         0.853            5.3       
+5    PAX SAFETY Switch              6.260          0.551            8.8       
+6    LANDING Light Switch           5.107          1.003            19.6      
+7    ANTI-COLL Light Switch         6.264          0.651            10.4      
+8    EICAS                          0.043          0.000            0.0       
+9    Winds                          6.261          0.802            12.8      
+10   Select Altitude                6.255          0.601            9.6       
+--------------------------------------------------------------------------------
+Total                                65.901         6.864            10.4      
+================================================================================
+
+SUMMARY:
+  Total FSM time: 65.901s
+  Total coordination time: 6.864s
+  Overall coordination overhead: 10.4% of FSM time
+  Total coordination sequences: 24
+  Total team-interaction productions: 124
+  Mean productions per sequence: 5.2
+================================================================================
+
+Generating coordination overhead chart...
+Coordination overhead chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead.eps'
+Coordination overhead percentage chart saved as '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead_percentage.png' and '/home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/coordination_overhead_percentage.eps'
+
+================================================================================
+ANALYZING TARS EXECUTION TIMES
+================================================================================
+Found 19 TARS timing events
+
+
+================================================================================
+CALCULATING JOINT ACTIVITY EFFICIENCY (JAE) METRICS
+================================================================================
+
+================================================================================
+JOINT ACTIVITY EFFICIENCY (JAE) ANALYSIS
+================================================================================
+Active Duration (AD) = Human Active Time + TARS Execution Time
+JAE = Estimated Duration (ED) / Active Duration (AD)
+
+--------------------------------------------------------------------------------
+#    Task Object                    Human (s)    TARS (s)     AD (s)      
+--------------------------------------------------------------------------------
+1    Takeoff clearance              10.445       3001.700     3012.145    
+2    Pitot-Static Switch            14.175       8001.130     8015.305    
+3    ENGINE ANTI-ICE Switches       7.715        0.320        8.035       
+4    WINDSHIELD ANTI-ICE Switches   4.560        0.310        4.870       
+5    PAX SAFETY Switch              4.607        6000.770     6005.377    
+6    LANDING Light Switch           7.465        0.330        7.795       
+7    ANTI-COLL Light Switch         3.157        6000.670     6003.827    
+8    EICAS                          3.207        0.040        3.247       
+9    Winds                          2.854        6000.470     6003.324    
+10   Select Altitude                5.720        6000.690     6006.410    
+--------------------------------------------------------------------------------
+Total                                63.905       35006.430    35070.335   
+================================================================================
+
+SCENARIO-LEVEL SUMMARY:
+  Total Human Active Time: 63.905s
+  Total TARS Execution Time: 35006.430s
+  Total Active Duration (AD): 35070.335s
+  Human contribution to AD: 0.2%
+  TARS contribution to AD: 99.8%
+
+NOTE: JAE-Data will be calculated in compare.py using minimum AD across runs
+      JAE-Theory requires theoretical optimal times per task type
+================================================================================
+
+
+================================================================================
+EXPORTING SUMMARY METRICS
+================================================================================
+Exported scenario summary to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/scenario_summary.csv
+Exported task-level metrics to /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/team-analyzer/task_summary.csv
+
+✓ Team analysis completed successfully!
+
+Warnings/Errors:
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+The PostScript backend does not support transparency; partially transparent artists will be rendered opaque.
+
+✓ Team Analysis completed successfully!
+
+Task events saved to: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/task_events.json
+
+================================================================================
+  Analysis Complete: 3/4 successful
+
+================================================================================
+  STEP 5: Copying Results to Output Directory
+⊘ Skipping eye_movement: No analysis results generated
+✓ Copied source: trace_analyzer/trace.txt
+  → trace_analyzer: 3 PNG, 3 EPS plots
+✓ Copied source: workload_analyzer/results_mental_workload.txt
+  → workload_analyzer: 5 PNG, 5 EPS plots
+✓ Copied source: team-analyzer/scenario_summary.csv
+✓ Copied source: team-analyzer/task_summary.csv
+✓ Copied source: team-analyzer/cassandra_converted.csv
+  → team-analyzer: 5 PNG, 5 EPS plots
+
+Total files copied to output: 31
+Output location: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_22_18_22_18
+
+
+================================================================================
+  SUMMARY
+Generated visualizations:
+
+trace_analyzer/:
+  ✓ utility_all_comparison.png
+  ✓ utility_comparison.png
+  ✓ utility_with_without_noise.png
+
+workload_analyzer/:
+  ✓ workload_all_subnetworks.png
+  ✓ workload_cognitive.png
+  ✓ workload_motor.png
+  ✓ workload_overall.png
+  ✓ workload_perceptual.png
+
+team-analyzer/:
+  ✓ active_task_durations.png
+  ✓ coordination_overhead.png
+  ✓ coordination_overhead_percentage.png
+  ✓ task_duration_comparison.png
+  ✓ task_durations.png
+
+Total plots generated: 13
+
+Results saved to: /home/cavok3/Desktop/DEV/DATA_ANALYSIS/MITLS/eye_movement/output/run_TEST_results_0_2026_07_22_18_22_18
+
+⚠ Some analyses encountered issues. Please review the output above.
+
+Analysis #0 completed with errors at: 2026-07-22 18:22:34
+================================================================================
+

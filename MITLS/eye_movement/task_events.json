@@ -1,56 +1,56 @@
 [
   {
-    "timestamp": 5.400000095367432,
+    "timestamp": 5.7850000858306885,
     "task_object": "Takeoff clearance",
     "value": "CONFIRM"
   },
   {
-    "timestamp": 8.461000204086304,
+    "timestamp": 8.84600019454956,
     "task_object": "Pitot-Static Switch",
     "value": "PITOT-STATIC"
   },
   {
-    "timestamp": 16.718000173568726,
+    "timestamp": 17.103000164031982,
     "task_object": "ENGINE ANTI-ICE Switches",
     "value": "AS REQUIRED"
   },
   {
-    "timestamp": 24.954000234603882,
+    "timestamp": 25.33900022506714,
     "task_object": "WINDSHIELD ANTI-ICE Switches",
     "value": "AS REQUIRED"
   },
   {
-    "timestamp": 41.111000299453735,
+    "timestamp": 41.49600028991699,
     "task_object": "PAX SAFETY Switch",
     "value": "PAX SAFETY"
   },
   {
-    "timestamp": 47.37100028991699,
+    "timestamp": 47.75600028038025,
     "task_object": "LANDING Light Switch",
     "value": "AS DESIRED"
   },
   {
-    "timestamp": 52.47800016403198,
+    "timestamp": 52.86300015449524,
     "task_object": "ANTI-COLL Light Switch",
     "value": "ON"
   },
   {
-    "timestamp": 58.742000102996826,
+    "timestamp": 59.12700009346008,
     "task_object": "EICAS",
     "value": "CHECKED"
   },
   {
-    "timestamp": 58.78500008583069,
+    "timestamp": 59.170000076293945,
     "task_object": "Winds",
     "value": "CHECK"
   },
   {
-    "timestamp": 65.04600024223328,
+    "timestamp": 65.43100023269653,
     "task_object": "Select Altitude",
     "value": "PRESET AS CLEARED"
   },
   {
-    "timestamp": 71.30100011825562,
+    "timestamp": 71.68600010871887,
     "task_object": "CAS",
     "value": "CHECK CLEAR"
   }
