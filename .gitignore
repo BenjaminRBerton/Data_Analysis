@@ -44,6 +44,8 @@ HITLS/P19/
 HITLS/P20/
 # Virtual environments
 .venv/
+.venv-*/
+.python/
 venv/
 ENV/
 env/
@@ -69,3 +71,13 @@ Thumbs.db
 build/
 dist/
 *.egg-info/
+
+# Generated analysis outputs
+/MITLS/eye_movement/output/
+/MITLS/output/*
+!/MITLS/output/aggregate.py
+!/MITLS/output/backfill_run_metadata.py
+!/MITLS/output/compare.py
+!/MITLS/output/convergence_analysis.py
+/MITLS/comparisons/
+/model_validation/runs/
