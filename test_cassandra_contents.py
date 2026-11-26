@@ -5,11 +5,8 @@ Test script to see exactly what's in Cassandra right now.
 """
 
 import argparse
-import eventlet
-eventlet.monkey_patch()
-
 from cassandra.cluster import Cluster
-from cassandra.io.eventletreactor import EventletConnection
+from cassandra.io.libevreactor import LibevConnection
 from datetime import datetime
 
 CASSANDRA_HOST = '127.0.0.1'
@@ -29,7 +26,7 @@ def clear_all_tables():
     
     try:
         # Connect
-        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=EventletConnection)
+        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=LibevConnection)
         session = cluster.connect()
         print("✓ Connected successfully!\n")
         
@@ -119,7 +116,7 @@ def inspect_cassandra():
     
     try:
         # Connect
-        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=EventletConnection)
+        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=LibevConnection)
         session = cluster.connect()
         print("✓ Connected successfully!\n")
         

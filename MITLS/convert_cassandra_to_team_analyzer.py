@@ -7,7 +7,9 @@ into the format expected by team-analyzer.py (matching manually exported format)
 """
 
 import csv
+import ast
 import struct
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -22,58 +24,43 @@ def decode_blob_value(blob_str, value_type):
     if not blob_str or blob_str == '':
         return ''
     
-    # Remove b' prefix and ' suffix if present
-    if blob_str.startswith("b'") and blob_str.endswith("'"):
-        blob_str = blob_str[2:-1]
-    
-    # Handle different value types
     try:
-        # Type 2 = DOUBLE
+        parsed = ast.literal_eval(blob_str)
+        blob_bytes = parsed if isinstance(parsed, bytes) else str(parsed).encode('utf-8')
+    except (SyntaxError, ValueError):
+        blob_bytes = blob_str.encode('utf-8')
+
+    # Ingescape value types used by the current recorder:
+    # 1=integer, 2=double, 3=string, 4=boolean, 5=impulsion.
+    try:
         if value_type == '2':
-            # Decode hex escape sequences to bytes
-            blob_bytes = blob_str.encode('utf-8').decode('unicode_escape').encode('latin1')
             if len(blob_bytes) == 8:
-                double_val = struct.unpack('d', blob_bytes)[0]
+                double_val = struct.unpack('<d', blob_bytes)[0]
                 return f"{double_val:.6f}"
-        
-        # Type 3 = INTEGER
-        elif value_type == '3':
-            blob_bytes = blob_str.encode('utf-8').decode('unicode_escape').encode('latin1')
+
+        elif value_type == '1':
             if len(blob_bytes) == 4:
-                int_val = struct.unpack('i', blob_bytes)[0]
+                int_val = struct.unpack('<i', blob_bytes)[0]
                 return str(int_val)
-        
-        # Type 1 or 4 = BOOL
-        elif value_type in ('1', '4'):
-            blob_bytes = blob_str.encode('utf-8').decode('unicode_escape').encode('latin1')
+
+        elif value_type == '4':
             if len(blob_bytes) > 0:
-                bool_val = struct.unpack('?', blob_bytes[:1])[0]
+                bool_val = struct.unpack('<?', blob_bytes[:1])[0]
                 return 'true' if bool_val else 'false'
-        
-        # Type 9 = STRING or other text types (14=service, 15=entered, 17=definition, etc.)
-        # For strings and JSON, just clean up the encoding
-        else:
-            # Try to decode as UTF-8 string
-            try:
-                if '\\x' in blob_str:
-                    # Has hex escapes - decode them
-                    blob_bytes = blob_str.encode('utf-8').decode('unicode_escape').encode('latin1')
-                    decoded = blob_bytes.decode('utf-8', errors='ignore')
-                else:
-                    # Plain string - just remove escapes
-                    decoded = blob_str.replace('\\"', '"').replace('\\n', '\n')
-                
-                return decoded
-            except:
-                # If all else fails, return as-is
-                return blob_str
-    
+
+        if value_type == '5' and not blob_bytes:
+            return ''
+
+        return blob_bytes.decode('utf-8', errors='replace')
     except Exception as e:
-        # If decoding fails, return the original string
         print(f"Warning: Could not decode blob for type {value_type}: {e}")
         return blob_str
-    
-    return blob_str
+
+
+def timeuuid_to_unix_seconds(value):
+    """Return the Unix timestamp encoded by a version-1 UUID."""
+    uuid_value = uuid.UUID(str(value))
+    return (uuid_value.time - 0x01B21DD213814000) / 10_000_000
 
 def convert_cassandra_export_to_team_analyzer_format(
     cassandra_csv_path,
@@ -98,21 +85,22 @@ def convert_cassandra_export_to_team_analyzer_format(
     with open(cassandra_csv_path, 'r', encoding='utf-8') as f:
         reader = csv.DictReader(f, delimiter=';')
         
+        fieldnames = set(reader.fieldnames or [])
+        is_bucketed_schema = {'record_id', 'bucket_id', 'time_us'} <= fieldnames
+
         for row in reader:
-            # Convert date + time to Unix timestamp
-            date_str = row['date']  # '2026-02-03'
-            time_str = row['time']  # '02:44:10.613303000'
-            
-            # Truncate time to microseconds (6 digits) if it has nanoseconds
-            if '.' in time_str:
-                time_parts = time_str.split('.')
-                # Keep only first 6 digits of fractional seconds (microseconds)
-                time_str = f"{time_parts[0]}.{time_parts[1][:6]}"
-            
-            # Parse datetime
-            datetime_str = f"{date_str} {time_str}"
-            dt = datetime.strptime(datetime_str, '%Y-%m-%d %H:%M:%S.%f')
-            unix_timestamp = dt.timestamp()
+            if is_bucketed_schema:
+                recording_start = timeuuid_to_unix_seconds(row['record_id'])
+                unix_timestamp = recording_start + int(row['time_us']) / 1_000_000
+            else:
+                date_str = row['date']
+                time_str = row['time']
+                if '.' in time_str:
+                    time_parts = time_str.split('.')
+                    time_str = f"{time_parts[0]}.{time_parts[1][:6]}"
+                datetime_str = f"{date_str} {time_str}"
+                dt = datetime.strptime(datetime_str, '%Y-%m-%d %H:%M:%S.%f')
+                unix_timestamp = dt.timestamp()
             
             # Decode blob value based on type
             value = decode_blob_value(row['value'], row['type'])

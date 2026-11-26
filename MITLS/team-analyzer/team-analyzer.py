@@ -126,28 +126,41 @@ def parse_all_cognitive_productions(filepath):
 def parse_tars_timing_events(filepath):
     """Parse TARS Agent timing events for execution time calculation"""
     timing_events = []
+    timing_types = {
+        'action': 'action_time',
+        'action_time': 'action_time',
+        'tts_time': 'tts_time',
+        'delay_before_action': 'delay_before_action',
+        'delay_after_action': 'delay_after_action',
+        'transition_action': 'transition_action',
+    }
     
     with open(filepath, 'r', encoding='utf-8') as f:
         reader = csv.reader(f, delimiter=';')
         
         for row in reader:
             if len(row) >= 7:
-                # Check if this is a TARS Agent timing event
-                if row[2] == "TARS Agent" and row[3] in ['action_time', 'tts_time', 'delay_before_action', 'delay_after_action', 'transition_action']:
-                    # Parse the timing value from format "event_type:0.03"
+                # Current recordings publish every timing measurement through
+                # the action_time source and put the real measurement type in
+                # the value (for example, delay_after_action:6000.00).
+                if row[2] == "TARS Agent" and row[3] in timing_types.values():
                     value_str = row[6] if len(row) > 6 else ''
-                    duration = 0.0
+                    event_type = row[3]
+                    duration_seconds = 0.0
                     if ':' in value_str:
                         try:
-                            duration = float(value_str.split(':')[1])
+                            value_type, raw_duration = value_str.split(':', 1)
+                            event_type = timing_types.get(value_type, event_type)
+                            # TARS reports these measurements in milliseconds.
+                            duration_seconds = float(raw_duration) / 1000.0
                         except (ValueError, IndexError):
-                            duration = 0.0
+                            duration_seconds = 0.0
                     
                     event = {
                         'uuid': row[0],
                         'timestamp': float(row[1]),
-                        'event_type': row[3],
-                        'duration': duration,
+                        'event_type': event_type,
+                        'duration': duration_seconds,
                     }
                     timing_events.append(event)
     

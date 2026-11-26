@@ -21,14 +21,8 @@ import csv
 from pathlib import Path
 from datetime import datetime
 
-# Fix for Python 3.12+ compatibility (asyncore removed)
-# Import eventlet and monkey patch BEFORE importing cassandra
-import eventlet
-eventlet.monkey_patch()
-
-# Now we can safely import Cassandra with eventlet support
 from cassandra.cluster import Cluster
-from cassandra.io.eventletreactor import EventletConnection
+from cassandra.io.libevreactor import LibevConnection
 from cassandra.auth import PlainTextAuthProvider
 
 # Cassandra connection settings
@@ -52,7 +46,7 @@ def explore_cassandra_structure():
     try:
         # Connect to Cassandra (no authentication for now)
         print(f"\nConnecting to Cassandra at {CASSANDRA_HOST}:{CASSANDRA_PORT}...")
-        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=EventletConnection)
+        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=LibevConnection)
         session = cluster.connect()
         print("✓ Connected successfully!\n")
         
@@ -134,7 +128,7 @@ def fetch_table_data(keyspace_name, table_name, output_csv_path=None, limit=1000
     
     try:
         # Connect to Cassandra
-        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=EventletConnection)
+        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=LibevConnection)
         session = cluster.connect()
         
         # Set keyspace
@@ -223,7 +217,7 @@ def fetch_latest_data_with_timestamp(keyspace_name, table_name, timestamp_column
     print("=" * 80)
     
     try:
-        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=EventletConnection)
+        cluster = Cluster([CASSANDRA_HOST], port=CASSANDRA_PORT, connection_class=LibevConnection)
         session = cluster.connect()
         session.set_keyspace(keyspace_name)
         

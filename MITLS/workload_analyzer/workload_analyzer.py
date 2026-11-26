@@ -385,20 +385,14 @@ if __name__ == "__main__":
     
     print(f"Loaded {len(df)} time points.\n")
     
-    # Load task events from JSON file if available (optional)
-    # Try multiple locations: command line arg, parent directory, current directory
+    # Load task events only when explicitly supplied by the current pipeline
+    # run. Auto-discovering task_events.json can silently annotate new workload
+    # data with stale task boundaries from an older run.
     tasks = None
     task_events_file = None
     
-    # Check if provided as command line argument
     if len(sys.argv) > 1:
         task_events_file = sys.argv[1]
-    # Check in parent directory (when run from main.py)
-    elif Path('../task_events.json').exists():
-        task_events_file = '../task_events.json'
-    # Check in current directory
-    elif Path('task_events.json').exists():
-        task_events_file = 'task_events.json'
     
     if task_events_file:
         tasks = load_task_events(task_events_file)

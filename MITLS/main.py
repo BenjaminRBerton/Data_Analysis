@@ -38,7 +38,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from MITLS.echo import *
 
-RUN_NUMBER = "TARP-F-24-R"
+RUN_NUMBER = ""
 RUN_NUMBER_EXPLICIT = False
 analysis_number = 0
 current_recording_metadata = None
@@ -547,8 +547,8 @@ def get_active_condition_name():
 
 
 def aggregate_daily_results():
-    """Aggregate today's completed analyses for the active condition."""
-    print_header("Aggregating Today's Analysis Results")
+    """Aggregate the active condition's latest contiguous run block."""
+    print_header("Aggregating Contiguous Same-Condition Analysis Results")
 
     aggregate_script = BASE_DIR / 'output' / 'aggregate.py'
     if not aggregate_script.exists():
@@ -565,9 +565,10 @@ def aggregate_daily_results():
         date_prefix,
         '--condition-name',
         condition_name,
+        '--contiguous-condition',
     ]
 
-    print(f"Date: {date_prefix.replace('_', '-')}")
+    print(f"Through date: {date_prefix.replace('_', '-')}")
     print(f"Condition: {condition_name}")
     print("Validating task sequence, recorded allocation, and duplicate recordings...")
 
@@ -580,10 +581,10 @@ def aggregate_daily_results():
             timeout=600,
         )
     except subprocess.TimeoutExpired:
-        print("❌ Daily aggregation timed out after 10 minutes")
+        print("❌ Same-condition aggregation timed out after 10 minutes")
         return 1
     except Exception as exc:
-        print(f"❌ Could not launch daily aggregation: {exc}")
+        print(f"❌ Could not launch same-condition aggregation: {exc}")
         return 1
 
     if result.stdout:
@@ -593,13 +594,13 @@ def aggregate_daily_results():
         print(result.stderr)
 
     if result.returncode == 0:
-        print("✓ Daily results aggregated successfully")
+        print("✓ Contiguous same-condition results aggregated successfully")
         igs.output_set_impulsion("aggregation_complete")
     elif result.returncode == 2:
         print("⚠ Aggregation was not run because fewer than two valid, unique, "
               "allocation-compatible analyses were available")
     else:
-        print(f"❌ Daily aggregation failed with exit code {result.returncode}")
+        print(f"❌ Same-condition aggregation failed with exit code {result.returncode}")
     return result.returncode
 
 

@@ -1,0 +1,1677 @@
+"""Single-condition MITLS vs HITLS model validation.
+
+This is the condition-selectable counterpart to the legacy three-condition
+validation suite. It consumes a same-condition MITLS aggregate and compares its
+source repetitions with either every participant in a HITLS condition or a
+runway-specific subset such as ``TARP-F-24R``. Timing and eye-tracking AOI
+proportions share one aligned scenario → procedure → task hierarchy.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+_matplotlib_cache = Path(tempfile.gettempdir()) / "mitls-model-validation-matplotlib"
+_matplotlib_cache.mkdir(parents=True, exist_ok=True)
+os.environ.setdefault("MPLCONFIGDIR", str(_matplotlib_cache))
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from scipy.special import rel_entr
+from scipy.stats import mannwhitneyu
+
+from model_validation.outliers import (
+    METHOD, RULE_DESCRIPTION, excluded_counts_label, exclusion_label, outlier_mask,
+)
+
+
+# HITLS eye-tracking settings (milliseconds)
+HITLS_AOI_BRIDGE_LIMIT_MS = 200  # Fill a miss only when matching hits are closer than this.
+HITLS_AOI_BOUT_GAP_MS = 250     # Start a new bout at or above this gap between samples.
+
+# Verified TARP-F exports missing from, or misnamed in, the timing reports.
+HITLS_TARP_F_AOI_EXPORTS = {
+    "P08": "scenario_02_TARP-F_24L_alt_ingescape.csv",
+    "P20": "scenario_07_TARP-F_alt_24L_ingescape.csv",
+}
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MITLS_OUTPUT = ROOT / "MITLS" / "output"
+AGGREGATES = MITLS_OUTPUT / "aggregates"
+HITLS = ROOT / "HITLS"
+VALIDATION_RUNS = ROOT / "model_validation" / "runs"
+
+PROCEDURE_ORDER = [
+    "BEFORE TAKEOFF",
+    "LINE-UP AND HOLD",
+    "TAKEOFF",
+    "ENG FAILURE DURING TAKEOFF",
+    "ENGINE FIRE",
+    "DECLARE PANPAN",
+    "AFTER TAKEOFF",
+]
+
+TIMING_START_PROCEDURE = "BEFORE TAKEOFF"
+TIMING_START_TASK = "Takeoff clearance"
+TIMING_END_PROCEDURE = "AFTER TAKEOFF"
+TIMING_END_TASK = "LANDING GEAR Handle"
+TIMING_END_VALUE = "UP"
+
+AOI_MAP = {
+    "TARS": ["TARS"],
+    "PFD": ["PFD"],
+    "ND": ["ND", "E_W_CAS"],
+    "pedestal": ["Central_Console"],
+    "Outside_Window": ["Outside_Window"],
+    "no_intersection": ["Other"],
+}
+
+AOI_ORDER = list(AOI_MAP)
+MITLS_AOI_TO_CANONICAL = {
+    model_name: human_name
+    for human_name, model_names in AOI_MAP.items()
+    for model_name in model_names
+}
+HITLS_AOI_MAP = {
+    "TARS": "TARS",
+    "PFD": "PFD",
+    "ND": "ND",
+    "pedestal": "pedestal",
+    "center_OTW": "Outside_Window",
+    "left_OTW": "Outside_Window",
+    "leftmost_OTW": "Outside_Window",
+    "right_OTW": "Outside_Window",
+    "rightmost_OTW": "Outside_Window",
+}
+
+
+def _read_first_json(path: Path) -> dict:
+    content = path.read_text(encoding="utf-8").lstrip()
+    data, _ = json.JSONDecoder().raw_decode(content)
+    return data
+
+
+def _latest_aggregate(condition_dir: Path) -> Path | None:
+    candidates = sorted(
+        (path for path in condition_dir.glob("aggregate_*") if path.is_dir()),
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
+def discover_mitls_conditions() -> list[str]:
+    """Return aggregate condition names that have a readable manifest."""
+    if not AGGREGATES.exists():
+        return []
+    found = []
+    for condition_dir in sorted(path for path in AGGREGATES.iterdir() if path.is_dir()):
+        aggregate = _latest_aggregate(condition_dir)
+        if aggregate and (aggregate / "aggregate_manifest.json").is_file():
+            found.append(condition_dir.name)
+    return found
+
+
+def _split_hitls_scope(scope: str) -> tuple[str, str | None]:
+    match = re.fullmatch(r"(.+)-(\d{2}[LR])", scope)
+    return (match.group(1), match.group(2)) if match else (scope, None)
+
+
+def discover_hitls_conditions() -> list[str]:
+    """Discover base conditions and runway-specific participant subsets."""
+    bases: set[str] = set()
+    scoped: set[str] = set()
+    pattern = re.compile(r"_(TARS|TARC|TARP-S|TARP-F)_(\d{2}[LR])(?:_|\.)")
+    for report in HITLS.glob("P*/cleaned/P*_time_perf_report.txt"):
+        try:
+            conditions = _read_first_json(report).get("conditions", {})
+        except (OSError, json.JSONDecodeError):
+            continue
+        for condition, payload in conditions.items():
+            bases.add(condition)
+            for filename in payload.get("scenario_files", []):
+                match = pattern.search(filename)
+                if match and match.group(1) == condition:
+                    scoped.add(f"{condition}-{match.group(2)}")
+    preferred = ["TARS", "TARC", "TARP-S", "TARP-F"]
+    base_order = [value for value in preferred if value in bases]
+    base_order.extend(sorted(bases - set(base_order)))
+    return base_order + sorted(scoped)
+
+
+def resolve_mitls_condition(requested: str) -> str:
+    """Resolve exact names and unambiguous prefixes such as TARP-F-24-R."""
+    available = discover_mitls_conditions()
+    if requested in available:
+        return requested
+    normalized = requested.rstrip("-")
+    matches = [name for name in available if name.startswith(normalized)]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise ValueError(
+            f"Unknown MITLS condition {requested!r}. Available: {', '.join(available)}"
+        )
+    raise ValueError(
+        f"MITLS condition {requested!r} is ambiguous: {', '.join(matches)}"
+    )
+
+
+def _load_model_runs(condition: str, n_reps: int | None) -> tuple[Path, dict, list[Path]]:
+    aggregate = _latest_aggregate(AGGREGATES / condition)
+    if aggregate is None:
+        raise FileNotFoundError(f"No aggregate found for MITLS condition {condition}")
+    manifest = json.loads((aggregate / "aggregate_manifest.json").read_text(encoding="utf-8"))
+    archive = MITLS_OUTPUT / "old_output"
+    run_roots = (MITLS_OUTPUT, archive, *sorted(archive.glob("????_??_??")))
+    runs = []
+    for name in manifest.get("source_runs", []):
+        for root in run_roots:
+            run = root / name
+            if run.is_dir():
+                runs.append(run)
+                break
+    if n_reps is not None:
+        runs = runs[:n_reps]
+    if not runs:
+        raise ValueError(
+            f"Aggregate {aggregate.name} has no available source runs in "
+            f"{MITLS_OUTPUT} or its old_output archive"
+        )
+    return aggregate, manifest, runs
+
+
+def _load_hitls_participants(scope: str) -> list[dict]:
+    base, runway = _split_hitls_scope(scope)
+    selected = []
+    for report in sorted(HITLS.glob("P*/cleaned/P*_time_perf_report.txt")):
+        try:
+            data = _read_first_json(report)
+        except (OSError, json.JSONDecodeError):
+            continue
+        payload = data.get("conditions", {}).get(base)
+        if not payload:
+            continue
+        scenario_files = payload.get("scenario_files", [])
+        if runway and not any(f"_{runway}_" in name for name in scenario_files):
+            continue
+        selected.append({
+            "participant": data.get("participant", report.parents[1].name),
+            "payload": payload,
+            "scenario_files": scenario_files,
+            "report": report,
+        })
+    if not selected:
+        raise ValueError(f"No HITLS participants matched {scope}")
+    return selected
+
+
+def _describe(values: list[float]) -> dict:
+    clean = np.asarray([value for value in values if np.isfinite(value)], dtype=float)
+    return {
+        "n": int(clean.size),
+        "mean": float(clean.mean()) if clean.size else float("nan"),
+        "sd": float(clean.std(ddof=1)) if clean.size > 1 else 0.0,
+    }
+
+
+def _comparison_row(domain: str, metric: str, model: list[float], human: list[float]) -> dict:
+    model_stats = _describe(model)
+    human_stats = _describe(human)
+    nmae = (
+        (model_stats["mean"] - human_stats["mean"]) / human_stats["mean"]
+        if human_stats["mean"] not in (0, float("nan")) and np.isfinite(human_stats["mean"])
+        else float("nan")
+    )
+    p_value = float("nan")
+    if model_stats["n"] and human_stats["n"]:
+        p_value = float(mannwhitneyu(model, human, alternative="two-sided").pvalue)
+    return {
+        "domain": domain,
+        "metric": metric,
+        "model_n": model_stats["n"],
+        "model_mean": model_stats["mean"],
+        "model_sd": model_stats["sd"],
+        "hitls_n": human_stats["n"],
+        "hitls_mean": human_stats["mean"],
+        "hitls_sd": human_stats["sd"],
+        "nmae": nmae,
+        "mann_whitney_p": p_value,
+    }
+
+
+def _current_state_events(path: Path) -> list[dict]:
+    """Load ordered TARS current-state onsets from an Ingescape CSV."""
+    events = []
+    with path.open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream, delimiter=";")
+        fields = set(reader.fieldnames or [])
+        if "timestamp" in fields:
+            time_field = "timestamp"
+            time_scale = 1.0
+        elif "relative_time_us" in fields:
+            time_field = "relative_time_us"
+            time_scale = 1_000_000.0
+        else:
+            return events
+        for row in reader:
+            if row.get("agent") != "TARS Agent" or row.get("source") != "current_state":
+                continue
+            try:
+                timestamp = float(row[time_field]) / time_scale
+                payload = json.loads(row["value"])
+            except (ValueError, json.JSONDecodeError, TypeError):
+                continue
+            events.append({
+                "timestamp": timestamp,
+                "procedure": str(payload.get("procedure", "")),
+                "task_object": str(payload.get("task_object", "")),
+                "value": str(payload.get("value", "")),
+                "human_role": str(payload.get("human_role", "")),
+                "autonomy_role": str(payload.get("autonomy_role", "")),
+                "interaction": str(payload.get("interaction", "")),
+            })
+    return sorted(events, key=lambda event: event["timestamp"])
+
+
+def _is_timing_endpoint(event: dict) -> bool:
+    return (
+        event["procedure"] == TIMING_END_PROCEDURE
+        and event["task_object"] == TIMING_END_TASK
+        and event["value"] == TIMING_END_VALUE
+    )
+
+
+def _aligned_events(path: Path, *, allow_partial: bool = False) -> list[dict] | None:
+    """Return aligned events, optionally keeping the recorded prefix."""
+    events = _current_state_events(path)
+    end = next((event for event in events if _is_timing_endpoint(event)), None)
+    if end is None:
+        if not allow_partial or not events:
+            return None
+        end = events[-1]
+
+    # A recording may contain an aborted BEFORE TAKEOFF fragment, a briefing,
+    # and then the actual scenario restart. Use the last explicit clearance
+    # before the endpoint so those warm-up events do not inflate either timing
+    # or gaze windows.
+    explicit_starts = [
+        event for event in events
+        if event["timestamp"] <= end["timestamp"]
+        and event["procedure"] == TIMING_START_PROCEDURE
+        and event["task_object"] == TIMING_START_TASK
+    ]
+    start = explicit_starts[-1] if explicit_starts else None
+    if start is None:
+        # Late recordings can begin after Takeoff clearance. In that case use
+        # the first event of the last contiguous BEFORE TAKEOFF block.
+        block_starts = []
+        previous_procedure = None
+        for event in events:
+            if event["timestamp"] > end["timestamp"]:
+                break
+            if (
+                event["procedure"] == TIMING_START_PROCEDURE
+                and previous_procedure != TIMING_START_PROCEDURE
+            ):
+                block_starts.append(event)
+            previous_procedure = event["procedure"]
+        start = block_starts[-1] if block_starts else None
+    if start is None or end["timestamp"] < start["timestamp"]:
+        return None
+    return [
+        event for event in events
+        if start["timestamp"] <= event["timestamp"] <= end["timestamp"]
+    ]
+
+
+def _stream_timing(path: Path) -> dict | None:
+    """Measure the aligned scenario interval and every included procedure.
+
+    The interval starts at Takeoff clearance (or the first BEFORE TAKEOFF task
+    when a participant recording begins late) and stops at the onset of AFTER
+    TAKEOFF / LANDING GEAR Handle / UP. Procedure values are onset spans, i.e.
+    last included task onset minus first included task onset, computed with the
+    same definition for MITLS and HITLS.
+    """
+    included = _aligned_events(path)
+    if not included:
+        return None
+    start = included[0]
+    end = included[-1]
+    result = {
+        "aligned_scenario": end["timestamp"] - start["timestamp"],
+    }
+    for procedure in PROCEDURE_ORDER:
+        onsets = [
+            event["timestamp"] for event in included
+            if event["procedure"] == procedure
+        ]
+        if onsets:
+            result[procedure] = max(onsets) - min(onsets)
+    return result
+
+
+def _stream_task_durations(path: Path) -> list[dict]:
+    """Return task onset-to-next-onset durations inside the aligned window."""
+    included = _aligned_events(path)
+    if not included or len(included) < 2:
+        return []
+    rows = []
+    # The final event is the endpoint marker. Its execution occurs outside the
+    # requested interval, so it intentionally has no task duration row.
+    for current, following in zip(included, included[1:]):
+        rows.append({
+            "procedure": current["procedure"],
+            "task_object": current["task_object"],
+            "task_value": current["value"],
+            "duration_s": following["timestamp"] - current["timestamp"],
+        })
+    return rows
+
+
+def _stream_time_origin(path: Path) -> float | None:
+    """Return the first timestamp in an Ingescape stream, in seconds."""
+    with path.open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream, delimiter=";")
+        fields = set(reader.fieldnames or [])
+        if "timestamp" in fields:
+            time_field, time_scale = "timestamp", 1.0
+        elif "relative_time_us" in fields:
+            time_field, time_scale = "relative_time_us", 1_000_000.0
+        else:
+            return None
+        for row in reader:
+            try:
+                return float(row[time_field]) / time_scale
+            except (KeyError, TypeError, ValueError):
+                continue
+    return None
+
+
+def _aoi_windows(
+    path: Path, *, relative: bool, allow_partial: bool = False,
+) -> list[dict]:
+    """Build aligned scenario, procedure, and task gaze windows.
+
+    Task windows use the same onset-to-next-onset definition as task timing.
+    The scenario ends immediately before the LANDING GEAR Handle/UP boundary
+    event; procedure windows are the union of their included task windows.
+    Partial recordings use the last observed task onset as the upper bound.
+    """
+    events = _aligned_events(path, allow_partial=allow_partial)
+    if not events or len(events) < 2:
+        return []
+    offset = _stream_time_origin(path) if relative else 0.0
+    if offset is None:
+        return []
+
+    intervals = []
+    for index, (current, following) in enumerate(zip(events, events[1:])):
+        start = current["timestamp"] - offset
+        end = following["timestamp"] - offset
+        if end <= start or current["procedure"] not in PROCEDURE_ORDER:
+            continue
+        intervals.append({
+            "procedure": current["procedure"].strip(),
+            "task_object": current["task_object"].strip(),
+            "task_value": current["value"].strip(),
+            "task_order": index,
+            "start_s": start,
+            "end_s": end,
+        })
+    if not intervals:
+        return []
+
+    windows = [{
+        "level": "scenario",
+        "procedure": "",
+        "task_object": "",
+        "task_value": "",
+        "task_order": -1,
+        "start_s": intervals[0]["start_s"],
+        "end_s": intervals[-1]["end_s"],
+        "recording_coverage": "complete" if _is_timing_endpoint(events[-1]) else "partial",
+    }]
+    for procedure in PROCEDURE_ORDER:
+        selected = [row for row in intervals if row["procedure"] == procedure]
+        if selected:
+            windows.append({
+                "level": "procedure",
+                "procedure": procedure,
+                "task_object": "",
+                "task_value": "",
+                "task_order": min(row["task_order"] for row in selected),
+                "start_s": min(row["start_s"] for row in selected),
+                "end_s": max(row["end_s"] for row in selected),
+            })
+    windows.extend({"level": "task", **row} for row in intervals)
+    return windows
+
+
+def _mitls_fixations(run: Path) -> list[tuple[float, str]]:
+    """Return MITLS fixation onsets with canonical HITLS AOI labels."""
+    from model_validation.shared.mitls_loader import (
+        _assign_aoi,
+        _parse_eye_movement_file,
+    )
+
+    path = run / "eye_movement" / "results_eye_movement.txt"
+    if not path.is_file():
+        return []
+    timestamps, xs, ys, _ = _parse_eye_movement_file(path)
+    return [
+        (float(timestamp), MITLS_AOI_TO_CANONICAL[_assign_aoi(int(x), int(y))])
+        for timestamp, x, y in zip(timestamps, xs, ys)
+    ]
+
+
+def _hitls_gaze_samples(path: Path) -> list[tuple[float, str | None]]:
+    """Extract HITLS gaze samples, retaining unmapped hits as gap boundaries."""
+    samples = []
+    with path.open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream, delimiter=";")
+        fields = set(reader.fieldnames or [])
+        if "timestamp" in fields:
+            time_field, time_scale = "timestamp", 1.0
+        elif "relative_time_us" in fields:
+            time_field, time_scale = "relative_time_us", 1_000_000.0
+        else:
+            return []
+        current_count = "0"
+        for row in reader:
+            if row.get("agent") != "SmartEyeProBridge":
+                continue
+            source = row.get("source")
+            if source == "filtered_closest_world_count":
+                current_count = row.get("value", "0")
+                if current_count == "0":
+                    label = "no_intersection"
+                else:
+                    continue
+            elif source == "filtered_closest_world_object_name" and current_count == "1":
+                label = HITLS_AOI_MAP.get(row.get("value", ""))
+            else:
+                continue
+            try:
+                timestamp = float(row[time_field]) / time_scale
+            except (KeyError, TypeError, ValueError):
+                continue
+            samples.append((timestamp, label))
+    return samples
+
+
+def _bridge_hitls_aoi_gaps(
+    samples: list[tuple[float, str | None]],
+) -> tuple[list[tuple[float, str]], int]:
+    """Relabel observed misses bracketed by the same AoI within the bridge limit."""
+    filtered = []
+    pending_misses = []
+    previous_hit = None
+    relabelled = 0
+    for timestamp, label in samples:
+        if label == "no_intersection":
+            pending_misses.append(timestamp)
+            continue
+
+        # Compare at microsecond precision so epoch floats cannot turn an
+        # threshold-length interval into a value just below the strict limit.
+        if pending_misses and label is not None and previous_hit is not None:
+            previous_time, previous_label = previous_hit
+            elapsed_us = round((timestamp - previous_time) * 1_000_000)
+            if previous_label == label and 0 <= elapsed_us < HITLS_AOI_BRIDGE_LIMIT_MS * 1000:
+                filtered.extend((miss_time, label) for miss_time in pending_misses)
+                relabelled += len(pending_misses)
+                pending_misses.clear()
+
+        filtered.extend((miss_time, "no_intersection") for miss_time in pending_misses)
+        pending_misses.clear()
+        # An actual hit on a world object outside our AoI map breaks the chain.
+        previous_hit = None if label is None else (timestamp, label)
+        if label is not None:
+            filtered.append((timestamp, label))
+
+    filtered.extend((miss_time, "no_intersection") for miss_time in pending_misses)
+    return filtered, relabelled
+
+
+def _hitls_fixations_in_window(
+    samples: list[tuple[float, str]], start_s: float, end_s: float,
+) -> list[str]:
+    """Convert HITLS frame samples to fixation-bout labels within a window."""
+    selected = [(timestamp, label) for timestamp, label in samples if start_s <= timestamp < end_s]
+    if not selected:
+        return []
+    labels = [selected[0][1]]
+    previous_time, previous_label = selected[0]
+    bout_gap_s = HITLS_AOI_BOUT_GAP_MS / 1000
+    for timestamp, label in selected[1:]:
+        if label != previous_label or timestamp - previous_time >= bout_gap_s:
+            labels.append(label)
+        previous_time, previous_label = timestamp, label
+    return labels
+
+
+def _aoi_observation_rows(
+    source: str,
+    observation_id: str,
+    windows: list[dict],
+    gaze: list[tuple[float, str]],
+    *,
+    participant: str = "",
+    recording_coverage: str = "complete",
+) -> list[dict]:
+    """Calculate one six-AOI distribution for every hierarchy window."""
+    rows = []
+    for window in windows:
+        if source == "HITLS":
+            labels = _hitls_fixations_in_window(
+                gaze, window["start_s"], window["end_s"]
+            )
+        else:
+            labels = [
+                label for timestamp, label in gaze
+                if window["start_s"] <= timestamp < window["end_s"]
+            ]
+        if not labels:
+            continue
+        total = len(labels)
+        counts = {aoi: labels.count(aoi) for aoi in AOI_ORDER}
+        for aoi in AOI_ORDER:
+            rows.append({
+                "source": source,
+                "observation_id": observation_id,
+                "participant": participant,
+                "recording_coverage": recording_coverage,
+                "level": window["level"],
+                "procedure": window["procedure"],
+                "task_object": window["task_object"],
+                "task_value": window["task_value"],
+                "task_order": window["task_order"],
+                "aoi": aoi,
+                "fixation_count": counts[aoi],
+                "total_fixations": total,
+                "fixation_percentage": 100.0 * counts[aoi] / total,
+                "window_start_s": window["start_s"],
+                "window_end_s": window["end_s"],
+            })
+    return rows
+
+
+def _hitls_aoi_scenarios(
+    participants: list[dict], scope: str | None,
+) -> list[tuple[str, str]]:
+    """Resolve gaze inputs independently of the timing-report corrections."""
+    base, runway = _split_hitls_scope(scope or "")
+    filenames = {item["participant"]: item["scenario_files"] for item in participants}
+    if base == "TARP-F":
+        filenames.update({pid: [name] for pid, name in HITLS_TARP_F_AOI_EXPORTS.items()})
+    return [
+        (pid, filename)
+        for pid, names in sorted(filenames.items())
+        for filename in dict.fromkeys(names)
+        if runway is None or re.search(rf"_{runway}(?:_|\.)", filename)
+    ]
+
+
+def _aoi_hierarchy_frames(
+    runs: list[Path], participants: list[dict], *, hitls_scope: str | None = None,
+    hitls_relabelled_by_scenario: dict[str, int] | None = None,
+    hitls_coverage: dict[str, str] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Return MITLS observations, HITLS observations, and matched comparisons."""
+    model_rows = []
+    for run in runs:
+        event_path = run / "team-analyzer" / "cassandra_converted.csv"
+        if not event_path.is_file():
+            continue
+        model_rows.extend(_aoi_observation_rows(
+            "MITLS",
+            run.name,
+            _aoi_windows(event_path, relative=True),
+            _mitls_fixations(run),
+        ))
+
+    human_rows = []
+    allow_partial = _split_hitls_scope(hitls_scope or "")[0] == "TARP-F"
+    for pid, scenario_file in _hitls_aoi_scenarios(participants, hitls_scope):
+        observation_id = f"{pid}/{scenario_file}"
+        path = HITLS / pid / "scenarios" / scenario_file
+        if not path.is_file():
+            if hitls_coverage is not None:
+                hitls_coverage[observation_id] = "missing_recording"
+            continue
+        windows = _aoi_windows(path, relative=False, allow_partial=allow_partial)
+        if not windows:
+            if hitls_coverage is not None:
+                hitls_coverage[observation_id] = "unalignable"
+            continue
+        scenario = windows[0]
+        gaze, relabelled = _bridge_hitls_aoi_gaps([
+            (timestamp, label) for timestamp, label in _hitls_gaze_samples(path)
+            if scenario["start_s"] <= timestamp < scenario["end_s"]
+        ])
+        if hitls_coverage is not None:
+            hitls_coverage[observation_id] = scenario["recording_coverage"] if gaze else "no_gaze"
+        if not gaze:
+            continue
+        if hitls_relabelled_by_scenario is not None:
+            hitls_relabelled_by_scenario[observation_id] = relabelled
+        human_rows.extend(_aoi_observation_rows(
+            "HITLS", observation_id, windows, gaze, participant=pid,
+            recording_coverage=scenario["recording_coverage"],
+        ))
+
+    model_frame = pd.DataFrame(model_rows)
+    human_frame = pd.DataFrame(human_rows)
+    columns = [
+        "level", "procedure", "task_object", "task_value", "aoi"
+    ]
+    grouped: dict[str, dict[tuple[str, ...], list[float]]] = {
+        "model": {}, "human": {},
+    }
+    labels: dict[tuple[str, ...], dict] = {}
+    partial_counts: dict[tuple[str, ...], int] = {}
+    encountered: list[tuple[str, ...]] = []
+
+    def collect(side: str, frame: pd.DataFrame) -> None:
+        if frame.empty:
+            return
+        for _, row in frame.iterrows():
+            key = (
+                row["level"],
+                row["procedure"].strip().upper(),
+                row["task_object"].strip().casefold(),
+                row["task_value"].strip().casefold(),
+                row["aoi"],
+            )
+            if key not in labels:
+                labels[key] = {name: row[name] for name in columns}
+                labels[key]["task_order"] = int(row["task_order"])
+                encountered.append(key)
+            grouped[side].setdefault(key, []).append(float(row["fixation_percentage"]))
+            if side == "human" and row["recording_coverage"] == "partial":
+                partial_counts[key] = partial_counts.get(key, 0) + 1
+
+    collect("model", model_frame)
+    collect("human", human_frame)
+    level_rank = {"scenario": 0, "procedure": 1, "task": 2}
+    procedure_rank = {name: index for index, name in enumerate(PROCEDURE_ORDER)}
+    aoi_rank = {name: index for index, name in enumerate(AOI_ORDER)}
+    encounter_rank = {key: index for index, key in enumerate(encountered)}
+    ordered = sorted(labels, key=lambda key: (
+        level_rank.get(labels[key]["level"], 9),
+        procedure_rank.get(labels[key]["procedure"], 9),
+        labels[key]["task_order"],
+        aoi_rank.get(labels[key]["aoi"], 9),
+        encounter_rank[key],
+    ))
+    comparison_rows = []
+    for key in ordered:
+        label = labels[key]
+        comparison = _comparison_row(
+            f"aoi_{label['level']}",
+            f"{label['aoi']} fixation percentage",
+            grouped["model"].get(key, []),
+            grouped["human"].get(key, []),
+        )
+        comparison_rows.append({**label, **comparison, "hitls_n_partial": partial_counts.get(key, 0)})
+    return model_frame, human_frame, pd.DataFrame(comparison_rows)
+
+
+def _timing_rows(runs: list[Path], participants: list[dict]) -> list[dict]:
+    metric_order = ["aligned_scenario", *PROCEDURE_ORDER]
+    model = {metric: [] for metric in metric_order}
+    human = {metric: [] for metric in metric_order}
+
+    for run in runs:
+        timing = _stream_timing(run / "team-analyzer" / "cassandra_converted.csv")
+        if timing is None:
+            continue
+        for metric, value in timing.items():
+            if metric in model:
+                model[metric].append(float(value))
+
+    for item in participants:
+        pid = item["participant"]
+        for scenario_file in item["scenario_files"]:
+            scenario_path = HITLS / pid / "scenarios" / scenario_file
+            if not scenario_path.is_file():
+                continue
+            timing = _stream_timing(scenario_path)
+            if timing is None:
+                continue
+            for metric, value in timing.items():
+                if metric in human:
+                    human[metric].append(float(value))
+
+    labels = {
+        "aligned_scenario": (
+            "Aligned scenario: BEFORE TAKEOFF start to AFTER TAKEOFF "
+            "LANDING GEAR Handle/UP onset (s)"
+        ),
+        **{procedure: f"{procedure} onset span (s)" for procedure in PROCEDURE_ORDER},
+    }
+    return [
+        _comparison_row("timing", labels[metric], model[metric], human[metric])
+        for metric in metric_order
+        if model[metric] and human[metric]
+    ]
+
+
+def _task_timing_frame(
+    runs: list[Path], participants: list[dict], *,
+    exclude_outliers: bool = True, exclusions: list[dict] | None = None,
+) -> pd.DataFrame:
+    """Build one MITLS-vs-HITLS timing row per aligned scenario task."""
+    samples: dict[str, dict[tuple[str, str, str], list[tuple[str, float]]]] = {
+        "model": {},
+        "human": {},
+    }
+    labels: dict[tuple[str, str, str], tuple[str, str, str]] = {}
+    encountered: list[tuple[str, str, str]] = []
+
+    def add(side: str, source: str, task_rows: list[dict]) -> None:
+        for row in task_rows:
+            display = (
+                row["procedure"].strip(),
+                row["task_object"].strip(),
+                row["task_value"].strip(),
+            )
+            if display[0] not in PROCEDURE_ORDER:
+                continue
+            key = (display[0].upper(), display[1].casefold(), display[2].casefold())
+            if key not in labels:
+                labels[key] = display
+                encountered.append(key)
+            samples[side].setdefault(key, []).append((source, float(row["duration_s"])))
+
+    for run in runs:
+        add(
+            "model",
+            run.name,
+            _stream_task_durations(
+                run / "team-analyzer" / "cassandra_converted.csv"
+            ),
+        )
+    for item in participants:
+        pid = item["participant"]
+        for scenario_file in item["scenario_files"]:
+            scenario_path = HITLS / pid / "scenarios" / scenario_file
+            if scenario_path.is_file():
+                add("human", f"{pid}/{scenario_file}", _stream_task_durations(scenario_path))
+
+    procedure_rank = {name: index for index, name in enumerate(PROCEDURE_ORDER)}
+    encounter_rank = {key: index for index, key in enumerate(encountered)}
+    ordered_keys = sorted(
+        labels,
+        key=lambda key: (
+            procedure_rank.get(labels[key][0], len(PROCEDURE_ORDER)),
+            encounter_rank[key],
+        ),
+    )
+    rows = []
+    for key in ordered_keys:
+        procedure, task_object, task_value = labels[key]
+        retained = {}
+        excluded_counts = {}
+        for side, label in (("model", "MITLS"), ("human", "HITLS")):
+            observations = samples[side].get(key, [])
+            flags = outlier_mask([value for _, value in observations], exclude_outliers)
+            retained[side] = []
+            excluded_counts[side] = int(flags.sum())
+            for (source, value), flagged in zip(observations, flags):
+                if not flagged:
+                    retained[side].append(value)
+                elif exclusions is not None:
+                    exclusions.append({
+                        "side": label, "source": source, "procedure": procedure,
+                        "task_object": task_object, "task_value": task_value,
+                        "duration_s": value,
+                    })
+        comparison = _comparison_row(
+            "task_timing",
+            f"{task_object} / {task_value}",
+            retained["model"],
+            retained["human"],
+        )
+        rows.append({
+            "procedure": procedure,
+            "task_object": task_object,
+            "task_value": task_value,
+            **comparison,
+            "model_outliers_excluded": excluded_counts["model"],
+            "hitls_outliers_excluded": excluded_counts["human"],
+        })
+    return pd.DataFrame(rows)
+
+
+def _load_tlx(participant_ids: set[str], base_condition: str) -> dict[str, list[float]]:
+    metrics = {key: [] for key in (
+        "weighted_score", "mental_demand", "physical_demand", "temporal_demand"
+    )}
+    subscales = [
+        "mental_demand", "physical_demand", "temporal_demand",
+        "performance", "effort", "frustration",
+    ]
+    for pid in sorted(participant_ids):
+        candidates = [HITLS / pid / "HAT_study.csv", HITLS / pid / f"{pid}_HAT_study.csv"]
+        path = next((candidate for candidate in candidates if candidate.is_file()), None)
+        if path is None:
+            continue
+        with path.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        weights = {key: 0 for key in subscales}
+        for row in rows:
+            if row.get("questionnaire_id") == "nasa_tlx_subscale_ranking" and row.get("condition") == "after_familiarization":
+                winner = row.get("value", "").strip().lower().replace(" ", "_")
+                if winner in weights:
+                    weights[winner] += 1
+        ratings = {}
+        for row in rows:
+            if row.get("questionnaire_id") != "nasa_tlx_evaluation" or row.get("condition") != base_condition:
+                continue
+            key = row.get("question_id", "").strip().lower()
+            if key in subscales:
+                try:
+                    ratings[key] = float(row.get("value", "")) * 5.0
+                except ValueError:
+                    pass
+        if not ratings:
+            continue
+        weighted = sum(weights[key] * ratings.get(key, 0.0) for key in subscales) / 15.0
+        metrics["weighted_score"].append(weighted)
+        for key in metrics:
+            if key != "weighted_score" and key in ratings:
+                metrics[key].append(ratings[key])
+    return metrics
+
+
+def _workload_rows(runs: list[Path], participants: list[dict], base_condition: str) -> list[dict]:
+    model = {key: [] for key in ("Overall", "Cognitive", "Perceptual", "Motor")}
+    for run in runs:
+        path = run / "workload_analyzer" / "results_mental_workload.txt"
+        frame = pd.read_csv(path, sep="\t")
+        for key in model:
+            column = "Overall_Utilization" if key == "Overall" else f"{key}_SubNetwork"
+            model[key].append(float(frame[column].mean() * 100.0))
+    ids = {item["participant"] for item in participants}
+    human = _load_tlx(ids, base_condition)
+    pairs = [
+        ("Overall utilization (%) vs NASA-TLX weighted score", model["Overall"], human["weighted_score"]),
+        ("Cognitive utilization (%) vs Mental Demand", model["Cognitive"], human["mental_demand"]),
+        ("Perceptual utilization (%) vs Temporal Demand", model["Perceptual"], human["temporal_demand"]),
+        ("Motor utilization (%) vs Physical Demand", model["Motor"], human["physical_demand"]),
+    ]
+    return [_comparison_row("workload", label, m_values, h_values) for label, m_values, h_values in pairs]
+
+
+def _crosscheck_row(runs: list[Path], participants: list[dict], base_condition: str) -> dict | None:
+    try:
+        from MITLS.crosscheck_perf import TASK_TABLE_PATH, analyze_run, load_task_rules
+        rules = load_task_rules(TASK_TABLE_PATH)
+    except (ImportError, FileNotFoundError):
+        return None
+
+    model = []
+    for run in runs:
+        result = analyze_run(run, base_condition, rules)
+        if result["n_assessable"]:
+            model.append(100.0 * result["n_crosschecked"] / result["n_assessable"])
+
+    human = []
+    selected_ids = {item["participant"] for item in participants}
+    selected_files = {
+        item["participant"]: set(item["scenario_files"]) for item in participants
+    }
+    for pid in sorted(selected_ids):
+        path = HITLS / pid / "cleaned" / f"{pid}_crosscheck_perf_report.txt"
+        if not path.is_file():
+            continue
+        try:
+            data = _read_first_json(path)
+        except (OSError, json.JSONDecodeError):
+            continue
+        assessable = checked = 0
+        for scenario in data.get("scenarios", []):
+            if scenario.get("file") not in selected_files[pid]:
+                continue
+            assessable += int(scenario.get("n_assessable", 0))
+            checked += int(scenario.get("n_crosschecked", 0))
+        if assessable:
+            human.append(100.0 * checked / assessable)
+    return _comparison_row("crosscheck", "Crosschecked tasks (%)", model, human) if model and human else None
+
+
+def _plot_domain(frame: pd.DataFrame, domain: str, output: Path) -> None:
+    data = frame[frame["domain"] == domain]
+    if data.empty:
+        return
+    if domain == "action_latency":
+        return  # Dedicated per-procedure distribution figures are clearer.
+    if domain == "timing":
+        _plot_timing(data, output)
+        return
+    x = np.arange(len(data))
+    width = 0.36
+    fig, ax = plt.subplots(figsize=(max(7, len(data) * 1.8), 4.8))
+    ax.bar(x - width / 2, data["model_mean"], width, yerr=data["model_sd"], label="MITLS", color="#D65F5F", capsize=4)
+    ax.bar(x + width / 2, data["hitls_mean"], width, yerr=data["hitls_sd"], label="HITLS", color="#4878CF", capsize=4)
+    ax.set_xticks(x)
+    ax.set_xticklabels(data["metric"], rotation=25, ha="right", fontsize=8)
+    ax.set_title(f"{domain.replace('_', ' ').title()}: MITLS vs HITLS")
+    ax.legend()
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(output, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _plot_timing(data: pd.DataFrame, output: Path) -> None:
+    """Render total aligned duration separately from procedure onset spans."""
+    def duration_label(value: float) -> str:
+        return f"{value:.3f}" if abs(value) < 1.0 else f"{value:.1f}"
+
+    total = data.iloc[[0]]
+    procedures = data.iloc[1:].copy()
+    procedures["short_label"] = (
+        procedures["metric"]
+        .str.replace(" onset span (s)", "", regex=False)
+        .str.replace("ENG FAILURE DURING TAKEOFF", "ENG FAILURE\nDURING TAKEOFF", regex=False)
+    )
+
+    fig = plt.figure(figsize=(14, 7))
+    grid = fig.add_gridspec(1, 2, width_ratios=[0.8, 2.2], wspace=0.35)
+    total_ax = fig.add_subplot(grid[0, 0])
+    procedure_ax = fig.add_subplot(grid[0, 1])
+
+    total_values = [float(total["model_mean"].iloc[0]), float(total["hitls_mean"].iloc[0])]
+    total_errors = [float(total["model_sd"].iloc[0]), float(total["hitls_sd"].iloc[0])]
+    total_bars = total_ax.bar(
+        [0, 1], total_values, yerr=total_errors, capsize=5,
+        color=["#D65F5F", "#4878CF"], width=0.62,
+    )
+    total_ax.set_xticks([0, 1], ["MITLS", "HITLS"])
+    total_ax.set_ylabel("Duration (s)")
+    total_ax.set_title(
+        "Aligned scenario duration\n"
+        "BEFORE TAKEOFF start → AFTER TAKEOFF\n"
+        "LANDING GEAR Handle/UP onset",
+        fontsize=10,
+    )
+    for bar, value in zip(total_bars, total_values):
+        total_ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + max(total_values) * 0.025,
+            f"{value:.1f}s",
+            ha="center", va="bottom", fontsize=9,
+        )
+
+    y = np.arange(len(procedures))
+    height = 0.36
+    model_bars = procedure_ax.barh(
+        y - height / 2,
+        procedures["model_mean"],
+        height,
+        xerr=procedures["model_sd"],
+        capsize=3,
+        label="MITLS",
+        color="#D65F5F",
+    )
+    hitls_bars = procedure_ax.barh(
+        y + height / 2,
+        procedures["hitls_mean"],
+        height,
+        xerr=procedures["hitls_sd"],
+        capsize=3,
+        label="HITLS",
+        color="#4878CF",
+    )
+    procedure_ax.set_yticks(y, procedures["short_label"])
+    procedure_ax.invert_yaxis()
+    procedure_ax.set_xlabel("First-to-last task onset span (s)")
+    procedure_ax.set_title("Procedure timing through the aligned endpoint")
+    procedure_ax.legend(loc="lower right")
+    max_value = max(procedures["model_mean"].max(), procedures["hitls_mean"].max())
+    procedure_ax.set_xlim(0, max_value * 1.28)
+    for bars, values in (
+        (model_bars, procedures["model_mean"]),
+        (hitls_bars, procedures["hitls_mean"]),
+    ):
+        for bar, value in zip(bars, values):
+            procedure_ax.text(
+                bar.get_width() + max_value * 0.015,
+                bar.get_y() + bar.get_height() / 2,
+                duration_label(float(value)),
+                va="center", fontsize=8,
+            )
+
+    for axis in (total_ax, procedure_ax):
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.grid(axis="x" if axis is procedure_ax else "y", alpha=0.2)
+    fig.suptitle("Timing Validation — MITLS vs HITLS", fontsize=14, fontweight="bold")
+    fig.subplots_adjust(top=0.84, left=0.08, right=0.97, bottom=0.10)
+    fig.savefig(output, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _plot_task_timing(
+    task_frame: pd.DataFrame, output_dir: Path, *, exclude_outliers: bool = True,
+) -> None:
+    """Write one task-duration comparison figure for each procedure."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for procedure in PROCEDURE_ORDER:
+        data = task_frame[task_frame["procedure"] == procedure].copy()
+        if data.empty:
+            continue
+        y = np.arange(len(data))
+        height = 0.36
+        model_values = data["model_mean"].fillna(0.0).to_numpy()
+        human_values = data["hitls_mean"].fillna(0.0).to_numpy()
+        model_errors = data["model_sd"].fillna(0.0).to_numpy()
+        human_errors = data["hitls_sd"].fillna(0.0).to_numpy()
+        labels = []
+        for row in data.itertuples(index=False):
+            label = f"{row.task_object}\n{row.task_value}"
+            if exclude_outliers:
+                label += "\n" + excluded_counts_label(
+                    int(row.model_outliers_excluded), int(row.hitls_outliers_excluded),
+                )
+            labels.append(label)
+
+        row_height = 0.9 if exclude_outliers else 0.72
+        fig_height = max(4.5, row_height * len(data) + 1.8)
+        fig, ax = plt.subplots(figsize=(11, fig_height))
+        model_bars = ax.barh(
+            y - height / 2, model_values, height,
+            xerr=model_errors, capsize=3, color="#D65F5F", label="MITLS",
+        )
+        human_bars = ax.barh(
+            y + height / 2, human_values, height,
+            xerr=human_errors, capsize=3, color="#4878CF", label="HITLS",
+        )
+        ax.set_yticks(y, labels, fontsize=8)
+        ax.invert_yaxis()
+        ax.set_xlabel("Task duration: onset to next task onset (s)")
+        ax.set_title(f"Task-by-task timing — {procedure}", fontweight="bold")
+        fig.suptitle(
+            f"{METHOD} filtering" if exclude_outliers else "Outlier filtering off",
+            fontsize=9,
+        )
+        ax.legend(loc="lower right")
+        ax.grid(axis="x", alpha=0.2)
+        ax.spines[["top", "right"]].set_visible(False)
+
+        max_value = max(
+            float(np.nanmax(model_values)) if len(model_values) else 0.0,
+            float(np.nanmax(human_values)) if len(human_values) else 0.0,
+            1.0,
+        )
+        ax.set_xlim(0, max_value * 1.32)
+        for bars, values, counts in (
+            (model_bars, model_values, data["model_n"]),
+            (human_bars, human_values, data["hitls_n"]),
+        ):
+            for bar, value, count in zip(bars, values, counts):
+                label = "N/A" if int(count) == 0 else (
+                    f"{value:.3f}" if abs(value) < 1.0 else f"{value:.1f}"
+                )
+                ax.text(
+                    bar.get_width() + max_value * 0.015,
+                    bar.get_y() + bar.get_height() / 2,
+                    label,
+                    va="center", fontsize=7,
+                )
+        fig.tight_layout()
+        slug = re.sub(r"[^a-z0-9]+", "_", procedure.lower()).strip("_")
+        fig.savefig(output_dir / f"{slug}_task_timing.png", dpi=160, bbox_inches="tight")
+        plt.close(fig)
+
+
+def _plot_aoi_bars(data: pd.DataFrame, title: str, output: Path) -> None:
+    """Plot one MITLS-vs-HITLS AOI distribution with between-run SD."""
+    if data.empty:
+        return
+    ordered = data.set_index("aoi").reindex(AOI_ORDER)
+    x = np.arange(len(AOI_ORDER))
+    width = 0.36
+    model = ordered["model_mean"].fillna(0.0).to_numpy()
+    human = ordered["hitls_mean"].fillna(0.0).to_numpy()
+    model_sd = ordered["model_sd"].fillna(0.0).to_numpy()
+    human_sd = ordered["hitls_sd"].fillna(0.0).to_numpy()
+    fig, ax = plt.subplots(figsize=(10, 5.2))
+    ax.bar(
+        x - width / 2, model, width, yerr=model_sd, capsize=3,
+        label="MITLS", color="#D65F5F",
+    )
+    ax.bar(
+        x + width / 2, human, width, yerr=human_sd, capsize=3,
+        label="HITLS", color="#4878CF",
+    )
+    ax.set_xticks(x, [name.replace("_", "\n") for name in AOI_ORDER])
+    ax.set_ylabel("Fixation proportion (%)")
+    ax.set_ylim(bottom=0)
+    ax.set_title(title, fontweight="bold")
+    ax.legend()
+    ax.grid(axis="y", alpha=0.2)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _plot_task_aoi_heatmap(data: pd.DataFrame, procedure: str, output: Path) -> None:
+    """Plot task-level AOI proportions as aligned MITLS/HITLS heatmaps."""
+    if data.empty:
+        return
+    task_meta = (
+        data[["task_object", "task_value", "task_order"]]
+        .drop_duplicates()
+        .sort_values("task_order")
+    )
+    task_keys = list(zip(task_meta["task_object"], task_meta["task_value"]))
+    task_labels = [f"{task_object} / {task_value}" for task_object, task_value in task_keys]
+
+    def matrix(column: str) -> np.ndarray:
+        values = {
+            (row["task_object"], row["task_value"], row["aoi"]): row[column]
+            for _, row in data.iterrows()
+        }
+        return np.asarray([
+            [values.get((task_object, task_value, aoi), np.nan) for aoi in AOI_ORDER]
+            for task_object, task_value in task_keys
+        ], dtype=float)
+
+    model = matrix("model_mean")
+    human = matrix("hitls_mean")
+    fig_height = max(5.0, 0.48 * len(task_labels) + 2.3)
+    fig, axes = plt.subplots(
+        1, 2, figsize=(14, fig_height), sharey=True, constrained_layout=True,
+    )
+    image = None
+    for ax, values, source in zip(axes, (model, human), ("MITLS", "HITLS")):
+        image = ax.imshow(values, aspect="auto", vmin=0, vmax=100, cmap="Blues")
+        ax.set_xticks(np.arange(len(AOI_ORDER)), [
+            name.replace("_", "\n") for name in AOI_ORDER
+        ], fontsize=8)
+        ax.set_yticks(np.arange(len(task_labels)), task_labels, fontsize=7)
+        ax.set_title(source, fontweight="bold")
+        ax.set_xlabel("Area of interest")
+        for row_index in range(values.shape[0]):
+            for column_index in range(values.shape[1]):
+                value = values[row_index, column_index]
+                if np.isfinite(value):
+                    ax.text(
+                        column_index, row_index, f"{value:.0f}",
+                        ha="center", va="center", fontsize=6,
+                        color="white" if value >= 55 else "black",
+                    )
+    if image is not None:
+        fig.colorbar(image, ax=axes, label="Mean fixation proportion (%)", shrink=0.78)
+    fig.suptitle(f"Task-level AOI proportions — {procedure}", fontweight="bold")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _plot_aoi_hierarchy(frame: pd.DataFrame, output_dir: Path) -> None:
+    """Write scenario, procedure, and task-level AOI comparison figures."""
+    if frame.empty:
+        return
+    scenario = frame[frame["level"] == "scenario"]
+    _plot_aoi_bars(
+        scenario,
+        "Aligned scenario AOI proportions — MITLS vs HITLS",
+        output_dir / "scenario_aoi.png",
+    )
+    for procedure in PROCEDURE_ORDER:
+        slug = re.sub(r"[^a-z0-9]+", "_", procedure.lower()).strip("_")
+        procedure_data = frame[
+            (frame["level"] == "procedure") & (frame["procedure"] == procedure)
+        ]
+        _plot_aoi_bars(
+            procedure_data,
+            f"Procedure AOI proportions — {procedure}",
+            output_dir / "procedures" / f"{slug}_aoi.png",
+        )
+        task_data = frame[
+            (frame["level"] == "task") & (frame["procedure"] == procedure)
+        ]
+        _plot_task_aoi_heatmap(
+            task_data, procedure, output_dir / "tasks" / f"{slug}_task_aoi.png"
+        )
+
+
+def _plot_hitls_aoi_by_participant(frame: pd.DataFrame, scope: str, output: Path) -> None:
+    """Compare each participant's scenario-level gaze distribution."""
+    if frame.empty:
+        return
+    scenario = frame[frame["level"] == "scenario"]
+    if scenario.empty:
+        return
+    counts = scenario.groupby(["participant", "aoi"])["fixation_count"].sum().unstack()
+    counts = counts.reindex(columns=AOI_ORDER, fill_value=0).fillna(0)
+    totals = counts.sum(axis=1)
+    proportions = counts.div(totals, axis=0).mul(100)
+    proportions = proportions.sort_values("no_intersection", ascending=False)
+    partial = set(scenario.loc[scenario["recording_coverage"] == "partial", "participant"])
+    labels = [
+        f"{pid}{'*' if pid in partial else ''} ({int(totals[pid]):,})"
+        for pid in proportions.index
+    ]
+    colors = ["#28698F", "#E6A045", "#5D8A5B", "#AD6482", "#8266AA", "#465363"]
+    y = np.arange(len(labels))
+    left = np.zeros(len(labels))
+    fig, ax = plt.subplots(figsize=(10, max(4, 2.1 + 0.38 * len(labels))), layout="constrained")
+    for aoi, color in zip(AOI_ORDER, colors):
+        values = proportions[aoi].to_numpy()
+        bars = ax.barh(y, values, left=left, height=.72, color=color,
+                       label=aoi.replace("_", " "))
+        if aoi == "no_intersection":
+            ax.bar_label(bars, labels=[f"{value:.1f}%" if value >= 6 else "" for value in values],
+                         label_type="center", color="white", fontsize=9)
+        left += values
+    ax.set_yticks(y, labels)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Share of scenario gaze bouts (%)")
+    ax.set_ylabel("Participant (gaze bouts)")
+    ax.set_title(f"HITLS {scope} · AOI proportions by participant", fontweight="bold")
+    if partial:
+        ax.set_xlabel("Share of scenario gaze bouts (%)\n* Partial recording window")
+    ax.legend(loc="upper center", bbox_to_anchor=(.5, -.12), ncols=3, frameon=False)
+    ax.spines[["left", "right", "top"]].set_visible(False)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=160)
+    plt.close(fig)
+
+
+def run_condition_validation(
+    model_condition: str,
+    hitls_condition: str,
+    n_reps: int | None = None,
+    *, exclude_outliers: bool = True,
+) -> Path:
+    """Run all compatible single-condition validation domains."""
+    model_condition = resolve_mitls_condition(model_condition)
+    available_hitls = discover_hitls_conditions()
+    if hitls_condition not in available_hitls:
+        raise ValueError(
+            f"Unknown HITLS condition {hitls_condition!r}. Available: {', '.join(available_hitls)}"
+        )
+    base_condition, runway = _split_hitls_scope(hitls_condition)
+    aggregate, manifest, runs = _load_model_runs(model_condition, n_reps)
+    participants = _load_hitls_participants(hitls_condition)
+
+    timestamp = datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
+    safe_pair = f"{model_condition}_vs_{hitls_condition}".replace("/", "-")
+    output = VALIDATION_RUNS / f"{safe_pair}_{timestamp}"
+    figures = output / "figures"
+    figures.mkdir(parents=True, exist_ok=False)
+
+    hitls_relabelled_by_scenario = {}
+    hitls_aoi_coverage = {}
+    model_aoi, human_aoi, aoi_comparisons = _aoi_hierarchy_frames(
+        runs, participants, hitls_scope=hitls_condition,
+        hitls_relabelled_by_scenario=hitls_relabelled_by_scenario,
+        hitls_coverage=hitls_aoi_coverage,
+    )
+    hitls_relabelled_samples = sum(hitls_relabelled_by_scenario.values())
+    model_aoi.to_csv(output / "aoi_hierarchy_mitls.csv", index=False)
+    human_aoi.to_csv(output / "aoi_hierarchy_hitls.csv", index=False)
+    aoi_comparisons.to_csv(output / "aoi_hierarchy_comparison.csv", index=False)
+
+    rows = []
+    rows.extend(_timing_rows(runs, participants))
+    rows.extend(_workload_rows(runs, participants, base_condition))
+    for _, aoi_row in aoi_comparisons[
+        aoi_comparisons["level"] == "scenario"
+    ].iterrows():
+        summary_row = aoi_row.to_dict()
+        summary_row.update({
+            "domain": "eye_movement",
+            "metric": f"Aligned scenario — {aoi_row['aoi']} fixation percentage",
+        })
+        rows.append(summary_row)
+    crosscheck = _crosscheck_row(runs, participants, base_condition)
+    if crosscheck:
+        rows.append(crosscheck)
+    comparisons = pd.DataFrame(rows)
+    comparisons.to_csv(output / "condition_comparison_metrics.csv", index=False)
+    task_exclusions = []
+    task_comparisons = _task_timing_frame(
+        runs, participants, exclude_outliers=exclude_outliers, exclusions=task_exclusions,
+    )
+    task_comparisons.to_csv(output / "task_timing_comparison.csv", index=False)
+    pd.DataFrame(task_exclusions, columns=[
+        "side", "source", "procedure", "task_object", "task_value", "duration_s",
+    ]).to_csv(output / "task_timing_outliers.csv", index=False)
+
+    from model_validation.action_latency import (
+        analyze_action_latency,
+        format_action_mapping_summary,
+        plot_action_latency,
+    )
+    action_observations, action_comparisons, unmapped_actions = analyze_action_latency(
+        runs, participants, HITLS, exclude_outliers=exclude_outliers,
+    )
+    action_observations.to_csv(output / "action_latency_observations.csv", index=False)
+    action_comparisons.to_csv(output / "action_latency_comparison.csv", index=False)
+    unmapped_actions.to_csv(output / "action_latency_unmapped_tasks.csv", index=False)
+    action_mapping_summary = format_action_mapping_summary(
+        action_observations,
+        expected_model_runs=len(runs),
+        exclude_outliers=exclude_outliers,
+        expected_hitls_scenarios=sum(
+            len(item["scenario_files"]) for item in participants
+        ),
+    )
+    (output / "action_latency_mapping_summary.txt").write_text(
+        action_mapping_summary, encoding="utf-8"
+    )
+    print("\n" + action_mapping_summary)
+
+    if not action_comparisons.empty:
+        action_summary_rows = []
+        for _, action_row in action_comparisons.iterrows():
+            component = str(action_row.get("component", "") or "")
+            component_text = f" [{component}]" if component else ""
+            action_summary_rows.append({
+                "domain": "action_latency",
+                "metric": (
+                    f"{action_row['procedure']} — {action_row['task_object']} / "
+                    f"{action_row['task_value']}{component_text} latency (s)"
+                ),
+                "model_n": action_row["model_n"],
+                "model_mean": action_row["model_mean"],
+                "model_sd": action_row["model_sd"],
+                "model_outliers_excluded": action_row["model_outliers_excluded"],
+                "hitls_n": action_row["hitls_n"],
+                "hitls_mean": action_row["hitls_mean"],
+                "hitls_sd": action_row["hitls_sd"],
+                "hitls_outliers_excluded": action_row["hitls_outliers_excluded"],
+                "nmae": action_row["nmae"],
+                "mann_whitney_p": action_row["mann_whitney_p"],
+            })
+        comparisons = pd.concat(
+            [comparisons, pd.DataFrame(action_summary_rows)], ignore_index=True
+        )
+        comparisons.to_csv(output / "condition_comparison_metrics.csv", index=False)
+
+    for domain in comparisons["domain"].unique():
+        _plot_domain(comparisons, domain, figures / f"{domain}_comparison.png")
+    _plot_task_timing(
+        task_comparisons, figures / "task_timing", exclude_outliers=exclude_outliers,
+    )
+    _plot_aoi_hierarchy(aoi_comparisons, figures / "aoi_hierarchy")
+    _plot_hitls_aoi_by_participant(
+        human_aoi, hitls_condition, figures / "aoi_hierarchy" / "hitls_aoi_by_participant.png",
+    )
+    plot_action_latency(
+        action_observations,
+        action_comparisons,
+        figures / "action_latency",
+        PROCEDURE_ORDER,
+        exclude_outliers=exclude_outliers,
+    )
+
+    participant_ids = [item["participant"] for item in participants]
+    excluded_by_metric = {
+        metric: {
+            "MITLS": int(frame.get("model_outliers_excluded", pd.Series(dtype=int)).sum()),
+            "HITLS": int(frame.get("hitls_outliers_excluded", pd.Series(dtype=int)).sum()),
+        }
+        for metric, frame in (
+            ("task_timing", task_comparisons), ("action_latency", action_comparisons),
+        )
+    }
+    result_manifest = {
+        "artifact_type": "single_condition_model_validation",
+        "outlier_filtering": {
+            "enabled": exclude_outliers,
+            "rule": RULE_DESCRIPTION,
+            "excluded_observations": excluded_by_metric,
+        },
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "model_condition": model_condition,
+        "model_aggregate": str(aggregate.relative_to(ROOT)),
+        "model_repetitions": len(runs),
+        "model_source_runs": [run.name for run in runs],
+        "hitls_condition": hitls_condition,
+        "hitls_base_condition": base_condition,
+        "hitls_runway_filter": runway,
+        "hitls_participants": participant_ids,
+        "hitls_participant_count": len(participant_ids),
+        "task_timing_rows": len(task_comparisons),
+        "task_timing_comparable_rows": int(
+            ((task_comparisons["model_n"] > 0) & (task_comparisons["hitls_n"] > 0)).sum()
+        ),
+        "aoi_hierarchy_observations": {
+            "mitls": int(model_aoi["observation_id"].nunique()) if not model_aoi.empty else 0,
+            "hitls": int(human_aoi["observation_id"].nunique()) if not human_aoi.empty else 0,
+        },
+        "hitls_aoi_participants": sorted(human_aoi["participant"].unique()) if not human_aoi.empty else [],
+        "hitls_aoi_coverage": hitls_aoi_coverage,
+        "hitls_aoi_gap_filter": {
+            "rule": "Relabel no_intersection samples bracketed by the same mapped AoI",
+            "exclusive_hit_to_hit_limit_ms": HITLS_AOI_BRIDGE_LIMIT_MS,
+            "bout_gap_ms": HITLS_AOI_BOUT_GAP_MS,
+            "relabelled_samples": hitls_relabelled_samples,
+            "relabelled_samples_by_scenario": hitls_relabelled_by_scenario,
+        },
+        "aoi_hierarchy_rows": len(aoi_comparisons),
+        "aoi_hierarchy_comparable_rows": int(
+            (
+                (aoi_comparisons["model_n"] > 0)
+                & (aoi_comparisons["hitls_n"] > 0)
+            ).sum()
+        ),
+        "action_latency_mapping": str(
+            (ROOT / "model_validation" / "action_latency_mapping.json").relative_to(ROOT)
+        ),
+        "action_latency_mapping_summary": "action_latency_mapping_summary.txt",
+        "action_latency_observations": len(action_observations),
+        "action_latency_matched_observations": int(
+            (action_observations["status"] == "matched").sum()
+        ) if not action_observations.empty else 0,
+        "action_latency_comparison_rows": len(action_comparisons),
+        "action_latency_comparable_rows": int(
+            (
+                (action_comparisons["model_n"] > 0)
+                & (action_comparisons["hitls_n"] > 0)
+            ).sum()
+        ) if not action_comparisons.empty else 0,
+        "action_latency_unmapped_task_observations": len(unmapped_actions),
+    }
+    (output / "validation_manifest.json").write_text(
+        json.dumps(result_manifest, indent=2) + "\n", encoding="utf-8"
+    )
+
+    lines = [
+        "SINGLE-CONDITION MODEL VALIDATION",
+        "=" * 78,
+        f"Generated: {result_manifest['created_at']}",
+        f"MITLS condition: {model_condition}",
+        f"MITLS aggregate: {result_manifest['model_aggregate']}",
+        f"MITLS repetitions: {len(runs)}",
+        f"HITLS selection: {hitls_condition}",
+        f"HITLS participants ({len(participant_ids)}): {', '.join(participant_ids)}",
+        f"Outlier filtering (task timing and action latency): "
+        f"{'on' if exclude_outliers else 'off'}",
+        f"Outlier rule when enabled: {RULE_DESCRIPTION}",
+        "Filtered timing and latency statistics describe the retained observations.",
+        "Use --no-exclude-outliers to compare against the full samples.",
+        "",
+        "Timing scope: the actual BEFORE TAKEOFF sequence through the onset of",
+        "AFTER TAKEOFF / LANDING GEAR Handle / UP. Takeoff clearance is the",
+        "preferred start marker; the last clearance before the endpoint excludes",
+        "aborted warm-up fragments. Recordings that begin later use the first",
+        "task of their last BEFORE TAKEOFF block. Each procedure metric is its first-to-",
+        "last included task-onset span, identically computed from raw MITLS and",
+        "HITLS current_state streams.",
+        "Task-level durations use onset-to-next-task-onset intervals. The final",
+        "LANDING GEAR Handle / UP event is the boundary marker and therefore is",
+        "not assigned a duration beyond the requested comparison interval.",
+        "AOI proportions use the identical aligned scenario, procedure, and",
+        "task windows. MITLS rows are ACT-R fixation events; HITLS frame samples",
+        f"are collapsed into fixation bouts using a {HITLS_AOI_BOUT_GAP_MS} ms gap threshold.",
+        "At every level, the percentage denominator is the total fixation count",
+        "inside that window, including no_intersection.",
+        "Action latency is task onset to the first mapped command before the next",
+        "task onset. HITLS uses pilot/interface events; MITLS uses Cognitive_Model",
+        "events only. TARS Agent automation commands are explicitly excluded.",
+        "Per-task comparisons are condition-level mean versus mean; repetitions",
+        "and participants are retained only as the samples underlying each mean.",
+        "",
+        "For a runway-specific selection, scenario-level timing, eye movement,",
+        "and crosscheck data are filtered by runway. NASA-TLX remains a",
+        "condition-level measure and is restricted by participant membership.",
+        "Workload pairs are construct-level proxies on nominally comparable",
+        "0-100 scales; their tests are exploratory rather than equivalence tests.",
+        "Model repetitions and participants are independent samples; the reported",
+        "Mann-Whitney tests must not be interpreted as paired comparisons.",
+        "",
+        "COMPARISON METRICS",
+        "-" * 78,
+    ]
+    for _, row in comparisons.iterrows():
+        lines.extend([
+            f"{row['domain']} — {row['metric']}",
+            f"  MITLS: n={int(row['model_n'])}, mean={row['model_mean']:.4f}, SD={row['model_sd']:.4f}",
+            f"  HITLS: n={int(row['hitls_n'])}, mean={row['hitls_mean']:.4f}, SD={row['hitls_sd']:.4f}",
+            f"  NMAE={row['nmae']:+.2%}, Mann–Whitney p={row['mann_whitney_p']:.4g}",
+            "",
+        ])
+    lines.extend([
+        "",
+        "TASK-BY-TASK TIMING",
+        "-" * 78,
+        "Detailed data: task_timing_comparison.csv",
+        "Excluded observations: task_timing_outliers.csv",
+        exclusion_label(
+            exclude_outliers, excluded_by_metric["task_timing"]["MITLS"],
+            excluded_by_metric["task_timing"]["HITLS"],
+        ),
+        "Figures: figures/task_timing/<procedure>_task_timing.png",
+        "",
+    ])
+    for procedure in PROCEDURE_ORDER:
+        procedure_rows = task_comparisons[task_comparisons["procedure"] == procedure]
+        if procedure_rows.empty:
+            continue
+        lines.append(procedure)
+        for _, row in procedure_rows.iterrows():
+            model_text = (
+                f"{row['model_mean']:.3f}s (n={int(row['model_n'])})"
+                if int(row["model_n"]) else "N/A"
+            )
+            hitls_text = (
+                f"{row['hitls_mean']:.3f}s (n={int(row['hitls_n'])})"
+                if int(row["hitls_n"]) else "N/A"
+            )
+            comparison_text = (
+                f", NMAE={row['nmae']:+.1%}, p={row['mann_whitney_p']:.4g}"
+                if int(row["model_n"]) and int(row["hitls_n"]) else ""
+            )
+            lines.append(
+                f"  {row['task_object']} / {row['task_value']}: "
+                f"MITLS={model_text}, HITLS={hitls_text}{comparison_text}"
+                f" | excluded MITLS={row['model_outliers_excluded']}, "
+                f"HITLS={row['hitls_outliers_excluded']}"
+            )
+        lines.append("")
+    lines.extend([
+        "",
+        "HIERARCHICAL AOI PROPORTIONS",
+        "-" * 78,
+        "Levels: scenario (1), procedure (2), task (3)",
+        f"HITLS gap filter: no_intersection samples bracketed by the same AoI "
+        f"less than {HITLS_AOI_BRIDGE_LIMIT_MS} ms apart are relabelled before bout counting.",
+        f"HITLS samples relabelled: {hitls_relabelled_samples}. "
+        "Per-scenario counts are in validation_manifest.json.",
+        "MITLS observations: aoi_hierarchy_mitls.csv",
+        "HITLS observations: aoi_hierarchy_hitls.csv",
+        "Comparison statistics: aoi_hierarchy_comparison.csv",
+        "Scenario figure: figures/aoi_hierarchy/scenario_aoi.png",
+        "HITLS participant figure: figures/aoi_hierarchy/hitls_aoi_by_participant.png",
+        "Partial HITLS recordings contribute only their recorded task intervals.",
+        "Procedure figures: figures/aoi_hierarchy/procedures/<procedure>_aoi.png",
+        "Task figures: figures/aoi_hierarchy/tasks/<procedure>_task_aoi.png",
+        "",
+    ])
+    for observation_id, coverage in hitls_aoi_coverage.items():
+        if coverage != "complete":
+            lines.append(f"  HITLS gaze coverage: {observation_id}: {coverage}")
+    for level in ("scenario", "procedure", "task"):
+        level_rows = aoi_comparisons[aoi_comparisons["level"] == level]
+        comparable = int(
+            ((level_rows["model_n"] > 0) & (level_rows["hitls_n"] > 0)).sum()
+        )
+        lines.append(
+            f"  Level { {'scenario': 1, 'procedure': 2, 'task': 3}[level] } "
+            f"({level}): {len(level_rows)} AOI rows, {comparable} comparable"
+        )
+    lines.append("")
+    lines.extend([
+        "",
+        "HUMAN/MODEL ACTION LATENCY",
+        "-" * 78,
+        "Definition: first mapped command after task onset and before next task onset.",
+        "MITLS action sources: Cognitive_Model and Aircraft mode transitions for manual autopilot engagement.",
+        "Eligible human roles: performer and supporter.",
+        "Editable mapping: model_validation/action_latency_mapping.json",
+        "Mapping review: action_latency_mapping_summary.txt",
+        "Observation audit: action_latency_observations.csv",
+        exclusion_label(
+            exclude_outliers, excluded_by_metric["action_latency"]["MITLS"],
+            excluded_by_metric["action_latency"]["HITLS"],
+        ),
+        "Mean-vs-mean comparison: action_latency_comparison.csv",
+        "Unmapped task audit: action_latency_unmapped_tasks.csv",
+        "Figures: figures/action_latency/<procedure>_action_latency.png",
+        "",
+    ])
+    if action_comparisons.empty:
+        lines.append("  No mapped action-latency observations were available.")
+    else:
+        for procedure in PROCEDURE_ORDER:
+            procedure_rows = action_comparisons[
+                action_comparisons["procedure"] == procedure
+            ]
+            if procedure_rows.empty:
+                continue
+            lines.append(procedure)
+            for _, row in procedure_rows.iterrows():
+                component = str(row.get("component", "") or "")
+                component_text = f" — {component}" if component else ""
+                model_text = (
+                    f"{row['model_mean']:.3f}s (n={int(row['model_n'])})"
+                    if int(row["model_n"]) else "N/A"
+                )
+                hitls_text = (
+                    f"{row['hitls_mean']:.3f}s (n={int(row['hitls_n'])})"
+                    if int(row["hitls_n"]) else "N/A"
+                )
+                lines.append(
+                    f"  {row['task_object']} / {row['task_value']}{component_text} "
+                    f"[{row['mapping_kind']}]: "
+                    f"MITLS={model_text}, HITLS={hitls_text}; "
+                    f"missing MITLS={int(row['model_missing'])}, "
+                    f"HITLS={int(row['hitls_missing'])}"
+                    f" | excluded MITLS={row['model_outliers_excluded']}, "
+                    f"HITLS={row['hitls_outliers_excluded']}"
+                )
+            lines.append("")
+    (output / "summary_report.txt").write_text("\n".join(lines), encoding="utf-8")
+    return output

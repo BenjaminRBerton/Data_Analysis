@@ -1,6 +1,8 @@
 import re
 import sys
 import json
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 
@@ -313,7 +315,10 @@ def plot_utilities(times, decide_crosscheck_utilities, no_crosscheck_utilities,
     plt.savefig('trace_analyzer/utility_all_comparison.eps', format='eps', bbox_inches='tight')
     print(f"Plot saved as 'utility_all_comparison.png' and 'utility_all_comparison.eps'")
     
-    plt.show()
+    # This analyzer runs as a subprocess of the Ingescape agent.  An
+    # interactive show() blocks until a user closes the window and causes the
+    # parent process to hit its timeout even though every plot was saved.
+    plt.close('all')
 
 
 def print_statistics(times, decide_crosscheck_utilities, no_crosscheck_utilities,

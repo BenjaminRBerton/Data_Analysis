@@ -18,9 +18,9 @@ Outputs:
   - Per-run report:
       <run_dir>/team-analyzer/crosscheck_perf_report.txt
   - Cross-run aggregate report:
-      MITLS/eye_movement/output/crosscheck_compare_report.txt
+      MITLS/output/crosscheck_compare_report.txt
   - Aggregate plot:
-      MITLS/eye_movement/output/crosscheck_boxplots_mitls.png
+      MITLS/output/crosscheck_boxplots_mitls.png
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ from scipy.stats import friedmanchisquare, wilcoxon as _sp_wilcoxon
 from statsmodels.stats.multitest import multipletests
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+ROOT = HERE.parent
 OUT_DIR = HERE / "output"
 TASK_TABLE_PATH = ROOT / "HITLS" / "performance" / "task_crosscheck_aoi_table.csv"
 

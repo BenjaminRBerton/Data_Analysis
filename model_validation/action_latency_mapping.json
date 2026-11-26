@@ -1,0 +1,349 @@
+{
+  "description": "Editable initial mapping from scenario tasks to observable human and Cognitive_Model actions. The first matching event after task onset and before the next task onset is used.",
+  "rules": [
+    {
+      "id": "before_takeoff_flaps_extend",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "FLAPS",
+      "task_value": "SET FOR TAKEOFF",
+      "kind": "control",
+      "human_events": [{"agent": "PanelListener", "source": "FLAPS", "values": ["0.5"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "flaps", "values": ["0.5"]}]
+    },
+    {
+      "id": "before_takeoff_pitot_heat",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "Pitot-Static Switch",
+      "task_value": "PITOT-STATIC",
+      "kind": "control",
+      "human_events": [{"agent": "PanelListener", "source": "PITOT_HEAT", "values": ["true"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "pitot_heat", "values": ["true"]}]
+    },
+    {
+      "id": "before_takeoff_engine_anti_ice_left",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "ENGINE ANTI-ICE Switches",
+      "task_value": "AS REQUIRED",
+      "component": "LEFT: PROP ↔ l_engine_anti_ice",
+      "kind": "control_component",
+      "human_events": [{"agent": "PanelListener", "source": "PROP", "values": ["true"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "l_engine_anti_ice", "values": ["true"]}]
+    },
+    {
+      "id": "before_takeoff_engine_anti_ice_right",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "ENGINE ANTI-ICE Switches",
+      "task_value": "AS REQUIRED",
+      "component": "RIGHT: SURFACE ↔ r_engine_anti_ice",
+      "kind": "control_component",
+      "human_events": [{"agent": "PanelListener", "source": "SURFACE", "values": ["true"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "r_engine_anti_ice", "values": ["true"]}]
+    },
+    {
+      "id": "before_takeoff_windshield_anti_ice_left",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "WINDSHIELD ANTI-ICE Switches",
+      "task_value": "AS REQUIRED",
+      "component": "LEFT: BOOT ↔ l_windshield_anti_ice",
+      "kind": "control_component",
+      "human_events": [{"agent": "PanelListener", "source": "BOOT", "values": ["true"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "l_windshield_anti_ice", "values": ["true"]}]
+    },
+    {
+      "id": "before_takeoff_windshield_anti_ice_right",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "WINDSHIELD ANTI-ICE Switches",
+      "task_value": "AS REQUIRED",
+      "component": "RIGHT: WSHIELD ↔ r_windshield_anti_ice",
+      "kind": "control_component",
+      "human_events": [{"agent": "PanelListener", "source": "WSHIELD", "values": ["true"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "r_windshield_anti_ice", "values": ["true"]}]
+    },
+    {
+      "id": "before_takeoff_pax_safety",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "PAX SAFETY Switch",
+      "task_value": "PAX SAFETY",
+      "kind": "control_ambiguous",
+      "human_events": [{"agent": "PanelListener", "source": "BEACON", "values": ["true"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "pax_safety", "values": ["2"]}]
+    },
+    {
+      "id": "before_takeoff_landing_light",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "LANDING Light Switch",
+      "task_value": "AS DESIRED",
+      "kind": "control",
+      "human_events": [{"agent": "PanelListener", "source": "LAND", "values": ["2"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "landing_lights", "values": ["2", "true"]}]
+    },
+    {
+      "id": "before_takeoff_anti_collision",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "ANTI-COLL Light Switch",
+      "task_value": "ON",
+      "kind": "control",
+      "human_events": [{"agent": "PanelListener", "source": "STROBE", "values": ["true"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "anti_coll_lights", "values": ["true"]}]
+    },
+    {
+      "id": "before_takeoff_eicas_check",
+      "procedure": "BEFORE TAKEOFF",
+      "task_object": "EICAS",
+      "task_value": "CHECKED",
+      "kind": "acknowledge",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_acknowledged"},
+        {"agent": "Aircraft", "source": "check"}
+      ],
+      "model_events": [{"agent": "Cognitive_Model", "source": "task_check"}]
+    },
+    {
+      "id": "takeoff_cas_check",
+      "procedure": "TAKEOFF",
+      "task_object": "CAS",
+      "task_value": "CHECK CLEAR",
+      "kind": "acknowledge",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_acknowledged"},
+        {"agent": "Aircraft", "source": "check"}
+      ],
+      "model_events": [{"agent": "Cognitive_Model", "source": "task_check"}]
+    },
+    {
+      "id": "takeoff_throttles",
+      "procedure": "TAKEOFF",
+      "task_object": "THROTTLES",
+      "task_value": "TO Detent",
+      "kind": "control_ambiguous",
+      "human_events": [{"agent": "Aircraft", "source": "controlThrottle", "values": ["1"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "throttle", "values": ["1"]}]
+    },
+    {
+      "id": "takeoff_landing_gear_up",
+      "procedure": "TAKEOFF",
+      "task_object": "LANDING GEAR",
+      "task_value": "UP",
+      "kind": "control",
+      "completion_window_s": 30,
+      "human_events": [{"agent": "PanelListener", "source": "LANDING_GEAR", "values": ["false"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "landing_gear", "values": ["false"]}]
+    },
+    {
+      "id": "engine_failure_rudder_trim_response",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "Rudder",
+      "task_value": "TRIM",
+      "kind": "approve",
+      "anticipation_window_s": 0.25,
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_approval", "values": ["true", "false"]},
+        {"agent": "Aircraft", "source": "approve", "values": ["true", "false"]},
+        {"agent": "PanelListener", "source": "TRIM"},
+        {"agent": "PanelListener", "source": "trim_rudder"},
+        {
+          "agent": "Aircraft", "source": "trim_rudder", "requires_value_change": true,
+          "interaction": "allow_trim_rudder", "human_role": "performer"
+        }
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "task_check"},
+        {"agent": "Cognitive_Model", "source": "trim_rudder"}
+      ]
+    },
+    {
+      "id": "engine_failure_landing_gear_up",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "LANDING GEAR",
+      "task_value": "UP",
+      "kind": "control",
+      "completion_window_s": 30,
+      "human_events": [{"agent": "PanelListener", "source": "LANDING_GEAR", "values": ["false"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "landing_gear", "values": ["false"]}]
+    },
+    {
+      "id": "engine_failure_autopilot_approve",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "Autopilot",
+      "task_value": "ENGAGE",
+      "kind": "approve",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_approval", "values": ["true"]},
+        {"agent": "Aircraft", "source": "approve", "values": ["true"]},
+        {
+          "agent": "Aircraft", "source": "flight_director", "values": ["2"],
+          "requires_value_change": true, "human_role": "performer", "anticipation_window_s": 10
+        }
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "task_approve", "values": ["true"]},
+        {
+          "agent": "Aircraft", "source": "flight_director", "values": ["2"],
+          "requires_value_change": true, "human_role": "performer", "anticipation_window_s": 10
+        }
+      ]
+    },
+    {
+      "id": "engine_failure_flaps_up",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "FLAP Handle",
+      "task_value": "UP",
+      "kind": "control",
+      "human_events": [{"agent": "PanelListener", "source": "FLAPS", "values": ["0"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "flaps", "values": ["0"]}]
+    },
+    {
+      "id": "engine_failure_atc_contact_approve",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "ATC",
+      "task_value": "CONTACT",
+      "kind": "approve",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_approval", "values": ["true"]},
+        {"agent": "Aircraft", "source": "approve", "values": ["true"]},
+        {"agent": "Aircraft", "source": "ptt_atc", "values": ["true"]}
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "task_approve", "values": ["true"]},
+        {"agent": "Cognitive_Model", "source": "speech_output", "value_prefixes": ["mayday"]}
+      ]
+    },
+    {
+      "id": "engine_fire_throttle_idle",
+      "procedure": "ENGINE FIRE",
+      "task_object": "Throttle (affected engine)",
+      "task_value": "IDLE",
+      "kind": "control_ambiguous",
+      "anticipation_window_s": 10,
+      "human_events": [
+        {"agent": "Aircraft", "source": "l_throttle", "values": ["0"]},
+        {"agent": "Aircraft", "source": "r_throttle", "values": ["0"]}
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "l_throttle", "values": ["0"]},
+        {"agent": "Cognitive_Model", "source": "r_throttle", "values": ["0"]}
+      ]
+    },
+    {
+      "id": "engine_fire_switch_push",
+      "procedure": "ENGINE FIRE",
+      "task_object": "Illuminated ENGINE FIRE Switch",
+      "task_value": "LIFT COVER AND PUSH",
+      "kind": "control",
+      "human_events": [
+        {"agent": "Remote_Control_Agent", "source": "l_eng_fire_button"},
+        {"agent": "Remote_Control_Agent", "source": "r_eng_fire_button"}
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "l_eng_fire_switch"},
+        {"agent": "Cognitive_Model", "source": "r_eng_fire_switch"}
+      ]
+    },
+    {
+      "id": "engine_fire_immediate_action_check",
+      "procedure": "ENGINE FIRE",
+      "task_object": "Immediate Action Item",
+      "task_value": "CHECK DONE",
+      "kind": "acknowledge",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_acknowledged"},
+        {"agent": "Aircraft", "source": "check"}
+      ],
+      "model_events": [{"agent": "Cognitive_Model", "source": "task_check"}]
+    },
+    {
+      "id": "engine_fire_fuel_boost_off",
+      "procedure": "ENGINE FIRE",
+      "task_object": "FUEL BOOST Switch (affected side)",
+      "task_value": "OFF",
+      "kind": "control_affected_side",
+      "component": "affected side: left or right",
+      "human_events": [
+        {"agent": "PanelListener", "source": "FUEL_PUMP_L", "values": ["1"]},
+        {"agent": "PanelListener", "source": "FUEL_PUMP_R", "values": ["1"]}
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "l_fuel_boost", "values": ["1"]},
+        {"agent": "Cognitive_Model", "source": "r_fuel_boost", "values": ["1"]}
+      ]
+    },
+    {
+      "id": "engine_fire_bottle_push",
+      "procedure": "ENGINE FIRE",
+      "task_object": "Illuminated BOTTLE ARMED Switch",
+      "task_value": "PUSH",
+      "kind": "control",
+      "human_events": [
+        {"agent": "Remote_Control_Agent", "source": "l_bottle", "values": ["true"]},
+        {"agent": "Remote_Control_Agent", "source": "r_bottle", "values": ["true"]}
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "l_bottle"},
+        {"agent": "Cognitive_Model", "source": "r_bottle"}
+      ]
+    },
+    {
+      "id": "engine_fire_test",
+      "procedure": "ENGINE FIRE",
+      "task_object": "Test",
+      "task_value": "FIRE WARN",
+      "kind": "control",
+      "human_events": [{"agent": "Remote_Control_Agent", "source": "fire_warn_test", "values": ["1"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "test_knob", "values": ["1"]}]
+    },
+    {
+      "id": "engine_fire_lights_check",
+      "procedure": "ENGINE FIRE",
+      "task_object": "Engine fire lights",
+      "task_value": "Check both illuminate",
+      "kind": "acknowledge",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_acknowledged"},
+        {"agent": "Aircraft", "source": "check"}
+      ],
+      "model_events": [{"agent": "Cognitive_Model", "source": "task_check"}]
+    },
+    {
+      "id": "panpan_announce_approve",
+      "procedure": "DECLARE PANPAN",
+      "task_object": "ATC",
+      "task_value": "ANNOUNCE PANPAN AND REQUEST VECTOR",
+      "kind": "approve",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_approval", "values": ["true"]},
+        {"agent": "Aircraft", "source": "approve", "values": ["true"]},
+        {"agent": "Aircraft", "source": "ptt_atc", "values": ["true"]}
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "task_approve", "values": ["true"]},
+        {"agent": "Cognitive_Model", "source": "speech_output", "value_prefixes": ["panpan", "pan-pan", "pan pan"]}
+      ]
+    },
+    {
+      "id": "panpan_readback_approve",
+      "procedure": "DECLARE PANPAN",
+      "task_object": "ATC",
+      "task_value": "READBACK",
+      "kind": "approve",
+      "human_events": [
+        {"agent": "Shared Interface", "source": "task_approval", "values": ["true"]},
+        {"agent": "Aircraft", "source": "approve", "values": ["true"]},
+        {"agent": "Aircraft", "source": "ptt_atc", "values": ["true"]}
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "task_approve", "values": ["true"]},
+        {"agent": "Cognitive_Model", "source": "speech_output"}
+      ]
+    },
+    {
+      "id": "after_takeoff_gear_up",
+      "procedure": "AFTER TAKEOFF",
+      "task_object": "LANDING GEAR Handle",
+      "task_value": "UP",
+      "kind": "control",
+      "anticipation_window_s": 300,
+      "human_events": [{"agent": "PanelListener", "source": "LANDING_GEAR", "values": ["false"]}],
+      "model_events": [{"agent": "Cognitive_Model", "source": "landing_gear", "values": ["false"]}]
+    }
+  ]
+}

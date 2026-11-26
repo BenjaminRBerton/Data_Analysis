@@ -6,11 +6,20 @@ Runs all validation modules in sequence, collects their metrics, and writes
 a cross-domain summary report to model_validation/summary_report.txt.
 
 Usage:
-    python model_validation/run_all.py [--n-reps N]
+    python model_validation/run_all.py
+    python model_validation/run_all.py --model-condition CONDITION \
+        --hitls-condition CONDITION [--n-reps N] [--no-exclude-outliers]
 
-    --n-reps N   Number of MITLS repetitions to use per condition (default: 12)
+With no condition arguments, an interactive selector lists the MITLS
+same-condition aggregates and the available HITLS condition/runway scopes.
+Use --legacy-three-condition to run the original C1/C2/C3 suite.
 
-Modules run:
+Single-condition mode validates timing, human/model action latency, workload,
+eye movement/AoI, and crosscheck behaviour and writes a timestamped folder under
+``model_validation/runs``. Timing and AOI outputs cover the aligned scenario,
+each procedure, and each task through AFTER TAKEOFF / LANDING GEAR Handle/UP.
+
+Legacy modules (--legacy-three-condition):
     1. Coverage summary    (shared/coverage.py)
     2. JAE validation      (jae/jae_validation.py)
     3. Timing validation   (timing/timing_validation.py)
@@ -315,11 +324,114 @@ def main(n_reps: int = 12) -> None:
     print("=" * 62)
 
 
-if __name__ == "__main__":
+def _select(label: str, options: list[str]) -> str:
+    """Prompt for one item from a numbered terminal menu."""
+    if not options:
+        raise SystemExit(f"No {label} conditions were discovered.")
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            f"A {label} condition is required in non-interactive mode. "
+            "Run with --list-conditions to see the available values."
+        )
+    print(f"\nSelect {label} condition:")
+    for index, option in enumerate(options, start=1):
+        print(f"  {index:>2}. {option}")
+    while True:
+        try:
+            answer = input(f"Enter 1-{len(options)}: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            raise SystemExit("\nSelection cancelled.") from None
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1]
+        print("Invalid selection; enter the number shown in the menu.")
+
+
+def cli() -> int:
+    from model_validation.condition_validation import (
+        discover_hitls_conditions,
+        discover_mitls_conditions,
+        resolve_mitls_condition,
+        run_condition_validation,
+    )
+
     parser = argparse.ArgumentParser(description="Run all MITLS model validation modules.")
     parser.add_argument(
-        "--n-reps", type=int, default=12,
-        help="Number of MITLS repetitions per condition (default: 12)",
+        "--model-condition", "--mitls-condition", dest="model_condition",
+        help="MITLS aggregate condition name (an unambiguous prefix is accepted)",
+    )
+    parser.add_argument(
+        "--hitls-condition",
+        help="HITLS condition or runway scope, for example TARP-F or TARP-F-24R",
+    )
+    parser.add_argument(
+        "--n-reps", type=int, default=None,
+        help="Maximum MITLS repetitions to use (default: every run in the aggregate)",
+    )
+    parser.add_argument(
+        "--exclude-outliers", action=argparse.BooleanOptionalAction, default=True,
+        help="Apply Tukey 1.5×IQR to single-condition task timing and action latency "
+             "(default: enabled)",
+    )
+    parser.add_argument(
+        "--list-conditions", action="store_true",
+        help="List discovered MITLS and HITLS selections and exit",
+    )
+    parser.add_argument(
+        "--legacy-three-condition", action="store_true",
+        help="Run the original C1/C2/C3 validation suite",
     )
     args = parser.parse_args()
-    main(n_reps=args.n_reps)
+
+    if args.n_reps is not None and args.n_reps < 1:
+        parser.error("--n-reps must be at least 1")
+    if args.legacy_three_condition and (args.model_condition or args.hitls_condition):
+        parser.error("--legacy-three-condition cannot be combined with condition selectors")
+
+    mitls_conditions = discover_mitls_conditions()
+    hitls_conditions = discover_hitls_conditions()
+    if args.list_conditions:
+        print("MITLS aggregate conditions:")
+        for condition in mitls_conditions:
+            print(f"  {condition}")
+        print("\nHITLS conditions and runway scopes:")
+        for condition in hitls_conditions:
+            print(f"  {condition}")
+        return 0
+
+    if args.legacy_three_condition:
+        main(n_reps=args.n_reps or 12)
+        return 0
+
+    model_condition = args.model_condition or _select("MITLS", mitls_conditions)
+    try:
+        model_condition = resolve_mitls_condition(model_condition)
+    except ValueError as exc:
+        parser.error(str(exc))
+    hitls_condition = args.hitls_condition or _select("HITLS", hitls_conditions)
+
+    print("\nSelected validation:")
+    print(f"  MITLS: {model_condition}")
+    print(f"  HITLS: {hitls_condition}")
+    print(f"  Repetitions: {args.n_reps if args.n_reps else 'all aggregate runs'}")
+    print(f"  Task timing and action latency outlier filtering: "
+          f"{'on' if args.exclude_outliers else 'off'}")
+    try:
+        output = run_condition_validation(
+            model_condition=model_condition,
+            hitls_condition=hitls_condition,
+            n_reps=args.n_reps,
+            exclude_outliers=args.exclude_outliers,
+        )
+    except (FileNotFoundError, ValueError, KeyError) as exc:
+        print(f"\n[ERROR] Validation could not start: {exc}", file=sys.stderr)
+        return 2
+
+    print("\n" + "=" * 62)
+    print("  CONDITION VALIDATION COMPLETE")
+    print(f"  Output: {output}")
+    print("=" * 62)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(cli())
