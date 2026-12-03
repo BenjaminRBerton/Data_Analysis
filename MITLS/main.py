@@ -362,11 +362,11 @@ def fetch_and_convert_cassandra_run():
     if payload is None:
         return None
 
-    current_recording_metadata = payload.get("metadata")
     csv_path = payload.get("csv_path")
     if not csv_path or not Path(csv_path).is_file():
         print("❌ Cassandra worker did not produce the converted CSV")
         return None
+    current_recording_metadata = payload.get("metadata")
     return csv_path
 
 
@@ -433,6 +433,7 @@ def copy_data_files(cassandra_csv=None):
     
     # Copy each data file
     success_count = 0
+    copied_trace = None
     for source_file, dest_folder, dest_file in DATA_FILES:
         source_file_path = source_path / source_file
         dest_folder_path = BASE_DIR / dest_folder
@@ -445,6 +446,8 @@ def copy_data_files(cassandra_csv=None):
         if source_file_path.exists():
             try:
                 shutil.copy2(source_file_path, dest_file_path)
+                if source_file == "trace.txt":
+                    copied_trace = dest_file_path
                 print(f"✓ Copied: {source_file}")
                 print(f"  → {dest_folder}/{dest_file}")
                 success_count += 1
@@ -468,7 +471,7 @@ def copy_data_files(cassandra_csv=None):
         print("\n❌ No files were copied. Aborting analysis.")
         sys.exit(1)
     
-    return success_count == len(DATA_FILES) + 1
+    return success_count == len(DATA_FILES) + 1, copied_trace
 
 
 def get_analysis_python():
@@ -480,7 +483,7 @@ def get_analysis_python():
     return str(next((path for path in candidates if path.exists()), Path(sys.executable)))
 
 
-def run_analysis_script(script_path, description, task_events_file=None):
+def run_analysis_script(script_path, description, task_events_file=None, *, extra_args=()):
     """Run an analysis script and report results."""
     print_header(f"Running: {description}")
     
@@ -497,6 +500,7 @@ def run_analysis_script(script_path, description, task_events_file=None):
         cmd = [python_cmd, str(script_full_path)]
         if task_events_file:
             cmd.append(task_events_file)
+        cmd.extend(map(str, extra_args))
         
         # Run the script with a timeout
         result = subprocess.run(
@@ -536,14 +540,11 @@ def run_analysis_script(script_path, description, task_events_file=None):
 
 def get_active_condition_name():
     """Return the active Cassandra recording name for aggregation."""
-    if current_recording_metadata and current_recording_metadata.get('condition_name'):
-        return current_recording_metadata['condition_name']
-
     payload = _run_cassandra_worker('condition', timeout=60)
     if payload and payload.get('condition_name'):
         return payload['condition_name']
     print("⚠ Could not read the active Cassandra recording name")
-    return str(RUN_NUMBER)
+    return None
 
 
 def aggregate_daily_results():
@@ -558,6 +559,8 @@ def aggregate_daily_results():
     python_cmd = get_analysis_python()
     date_prefix = datetime.now().strftime('%Y_%m_%d')
     condition_name = get_active_condition_name()
+    if condition_name is None:
+        return 1
     cmd = [
         python_cmd,
         str(aggregate_script),
@@ -631,7 +634,11 @@ def copy_results_to_output(output_dir):
         has_plots = len(png_files) > 0 or len(eps_files) > 0
         
         # Skip copying if no plots were generated (no analysis results)
-        if not has_plots:
+        has_cognitive_activity = (
+            dir_name == "trace_analyzer"
+            and (output_subdir / "cognitive_activity_summary.csv").is_file()
+        )
+        if not has_plots and not has_cognitive_activity:
             print(f"⊘ Skipping {dir_name}: No analysis results generated")
             continue
         
@@ -705,7 +712,7 @@ def save_run_metadata(output_dir, run_label):
     return metadata_path
 
 
-def run_all_analyses(cassandra_csv=None):
+def run_all_analyses(cassandra_csv=None, *, cognitive_trace=None, output_dir=None):
     """Run all analysis scripts."""
     print_header("STEP 4: Running Analysis Scripts")
     
@@ -738,7 +745,7 @@ def run_all_analyses(cassandra_csv=None):
     print()
     
     success_count = 0
-    total_scripts = len(ANALYSIS_SCRIPTS)
+    total_scripts = len(ANALYSIS_SCRIPTS) + int(cognitive_trace is not None and output_dir is not None)
     
     for script_path, description in ANALYSIS_SCRIPTS:
         if "team-analyzer" in script_path and not cassandra_csv:
@@ -761,6 +768,12 @@ def run_all_analyses(cassandra_csv=None):
                 print(f"\n⚠ Warning: {description} did not complete successfully.")
                 print("Continuing with remaining analyses...\n")
     
+    if cognitive_trace is not None and output_dir is not None:
+        success_count += int(run_analysis_script(
+            "trace_analyzer/cognitive_activity.py", "Cognitive Activity by Production",
+            extra_args=(cognitive_trace, "--output-dir", output_dir / "trace_analyzer"),
+        ))
+
     # Keep task_events.json persistent for standalone analyzer runs
     if task_events_file and Path(task_events_file).exists():
         print(f"\nTask events saved to: {task_events_file}")
@@ -807,7 +820,8 @@ def run_flight_simulation_analysis():
     cassandra_csv = fetch_and_convert_cassandra_run()
     
     if not cassandra_csv:
-        print("\n⚠ Warning: Failed to fetch Cassandra data. Continuing with existing files...")
+        print("\n❌ Analysis stopped because the current Cassandra run could not be fetched.")
+        return 1
 
     run_label = get_analysis_run_label()
     safe_run_label = sanitize_run_label(run_label)
@@ -825,13 +839,15 @@ def run_flight_simulation_analysis():
     cleanup_old_plots()
     
     # Step 3: Copy data files
-    all_files_copied = copy_data_files(cassandra_csv)
+    all_files_copied, cognitive_trace = copy_data_files(cassandra_csv)
     
     if not all_files_copied:
         print("\n⚠ Warning: Not all files were copied. Proceeding anyway...")
     
     # Step 4: Run analyses
-    all_analyses_successful = run_all_analyses(cassandra_csv)
+    all_analyses_successful = run_all_analyses(
+        cassandra_csv, cognitive_trace=cognitive_trace, output_dir=output_dir,
+    )
     
     # Step 5: Copy results to output directory
     copy_results_to_output(output_dir)

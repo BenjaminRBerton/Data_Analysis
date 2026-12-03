@@ -1,5 +1,5 @@
 {
-  "description": "Editable initial mapping from scenario tasks to observable human and Cognitive_Model actions. The first matching event after task onset and before the next task onset is used.",
+  "description": "Editable mapping from scenario tasks to observable human and model actions. The first event in the configured matching window is used, including any configured lookback before task onset.",
   "rules": [
     {
       "id": "before_takeoff_flaps_extend",
@@ -47,7 +47,12 @@
       "component": "LEFT: BOOT ↔ l_windshield_anti_ice",
       "kind": "control_component",
       "human_events": [{"agent": "PanelListener", "source": "BOOT", "values": ["true"]}],
-      "model_events": [{"agent": "Cognitive_Model", "source": "l_windshield_anti_ice", "values": ["true"]}]
+      "model_events": [
+        {
+          "agent": "Cognitive_Model", "source": "l_windshield_anti_ice", "values": ["true"],
+          "anticipation_window_s": 10
+        }
+      ]
     },
     {
       "id": "before_takeoff_windshield_anti_ice_right",
@@ -57,7 +62,12 @@
       "component": "RIGHT: WSHIELD ↔ r_windshield_anti_ice",
       "kind": "control_component",
       "human_events": [{"agent": "PanelListener", "source": "WSHIELD", "values": ["true"]}],
-      "model_events": [{"agent": "Cognitive_Model", "source": "r_windshield_anti_ice", "values": ["true"]}]
+      "model_events": [
+        {
+          "agent": "Cognitive_Model", "source": "r_windshield_anti_ice", "values": ["true"],
+          "anticipation_window_s": 10
+        }
+      ]
     },
     {
       "id": "before_takeoff_pax_safety",
@@ -75,7 +85,12 @@
       "task_value": "AS DESIRED",
       "kind": "control",
       "human_events": [{"agent": "PanelListener", "source": "LAND", "values": ["2"]}],
-      "model_events": [{"agent": "Cognitive_Model", "source": "landing_lights", "values": ["2", "true"]}]
+      "model_events": [
+        {
+          "agent": "Cognitive_Model", "source": "landing_lights", "values": ["2", "true"],
+          "anticipation_window_s": 10
+        }
+      ]
     },
     {
       "id": "before_takeoff_anti_collision",
@@ -84,7 +99,12 @@
       "task_value": "ON",
       "kind": "control",
       "human_events": [{"agent": "PanelListener", "source": "STROBE", "values": ["true"]}],
-      "model_events": [{"agent": "Cognitive_Model", "source": "anti_coll_lights", "values": ["true"]}]
+      "model_events": [
+        {
+          "agent": "Cognitive_Model", "source": "anti_coll_lights", "values": ["true"],
+          "anticipation_window_s": 10
+        }
+      ]
     },
     {
       "id": "before_takeoff_eicas_check",
@@ -159,7 +179,63 @@
       "kind": "control",
       "completion_window_s": 30,
       "human_events": [{"agent": "PanelListener", "source": "LANDING_GEAR", "values": ["false"]}],
-      "model_events": [{"agent": "Cognitive_Model", "source": "landing_gear", "values": ["false"]}]
+      "model_events": [
+        {
+          "agent": "Cognitive_Model", "source": "landing_gear", "values": ["false"],
+          "anticipation_window_s": 10
+        }
+      ]
+    },
+    {
+      "id": "engine_failure_flight_director_mode",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "Flight Director",
+      "task_value": "SET TO MODE",
+      "kind": "control",
+      "component": "Manual flight director selection",
+      "human_events": [
+        {
+          "agent": "Aircraft", "source": "flight_director", "values": ["1"],
+          "requires_value_change": true, "human_role": "performer"
+        }
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "flight_director", "values": ["1"]}
+      ]
+    },
+    {
+      "id": "engine_failure_autopilot_speed_mode",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "Autopilot",
+      "task_value": "SET SPD MODE",
+      "kind": "control",
+      "component": "Manual FLC speed mode selection",
+      "human_events": [
+        {
+          "agent": "Aircraft", "source": "speed_mode", "values": ["2"],
+          "requires_value_change": true, "human_role": "performer"
+        }
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "speed_mode_toggle"}
+      ]
+    },
+    {
+      "id": "engine_failure_autopilot_heading_mode",
+      "procedure": "ENG FAILURE DURING TAKEOFF",
+      "task_object": "Autopilot",
+      "task_value": "SET HDG MODE",
+      "kind": "control",
+      "component": "Manual heading mode selection",
+      "human_events": [
+        {
+          "agent": "Aircraft", "source": "heading_mode", "values": ["2"],
+          "requires_value_change": true, "human_role": "performer"
+        }
+      ],
+      "model_events": [
+        {"agent": "Cognitive_Model", "source": "heading_mode_toggle"}
+      ]
     },
     {
       "id": "engine_failure_autopilot_approve",
@@ -198,6 +274,7 @@
       "task_object": "ATC",
       "task_value": "CONTACT",
       "kind": "approve",
+      "component": "Mayday call or approval",
       "human_events": [
         {"agent": "Shared Interface", "source": "task_approval", "values": ["true"]},
         {"agent": "Aircraft", "source": "approve", "values": ["true"]},
@@ -205,7 +282,7 @@
       ],
       "model_events": [
         {"agent": "Cognitive_Model", "source": "task_approve", "values": ["true"]},
-        {"agent": "Cognitive_Model", "source": "speech_output", "value_prefixes": ["mayday"]}
+        {"agent": "Cognitive_Model", "source": "speech_output", "value_prefixes": ["mayday", "may-day", "may day"]}
       ]
     },
     {

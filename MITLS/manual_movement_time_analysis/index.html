@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manual movement time analysis</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div><p class="eyebrow">HITLS · COCKPIT VIDEO</p><h1>Manual movement time analysis</h1></div>
+    <nav aria-label="CSV exports"><a href="/api/summary.csv">Summary CSV</a><a href="/api/measurements.csv">Measurements CSV</a></nav>
+  </header>
+  <main>
+    <section class="catalog" aria-labelledby="catalog-title">
+      <div class="panel-header">
+        <h2 id="catalog-title">Lisp action catalogue</h2><p id="coverage"></p>
+        <label>Filter actions <input id="action-search" type="search" placeholder="Production, command, parameter"></label>
+      </div>
+      <div class="table-scroll">
+        <table><thead><tr><th scope="col">Production / command</th><th scope="col">n</th><th scope="col">Mean (s)</th><th scope="col">SD (s)</th></tr></thead><tbody id="actions"></tbody></table>
+      </div>
+    </section>
+    <section class="workspace" aria-labelledby="selected-action">
+      <div class="panel-header">
+        <h2 id="selected-action">Select an action</h2>
+        <p id="action-details"></p>
+        <form class="row" id="manual-form">
+          <label>Quick duration (s) <input id="manual-seconds" type="number" min="0" step="any" required></label>
+          <label class="grow">Source or note (optional) <input id="manual-note" type="text" placeholder="e.g. Same movement as flaps-take-action"></label>
+          <button type="submit" id="manual-save" disabled>Add duration</button>
+          <button type="button" id="manual-new" hidden>New duration</button>
+        </form>
+        <p id="manual-status" class="hint" role="status"></p>
+      </div>
+      <div class="controls">
+        <div class="row">
+          <label>Participant <select id="participant"></select></label>
+          <label class="grow">Scenario <select id="scenario"></select></label>
+          <label>Sync offset (s) <input id="offset" type="number" step="0.001" placeholder="Unknown"></label>
+        </div>
+        <p id="sync-status" class="hint"></p>
+        <div class="row">
+          <label class="grow">Jump to telemetry cue <select id="cue"></select></label>
+          <button type="button" id="jump-cue">Jump</button>
+        </div>
+        <form id="log-search-form" class="row">
+          <label class="grow">Find cockpit events <input id="log-search" type="search" placeholder="e.g. PanelListener FLAPS 0.5"></label>
+          <button type="submit">Find</button><button type="button" id="suggested">Suggested cues</button>
+        </form>
+        <p id="cue-status" class="hint" aria-live="polite"></p>
+        <details id="log-browser">
+          <summary>Browse scenario cues by agent and I/O</summary>
+          <div class="row">
+            <label>Ingescape agent <select id="log-agent" disabled></select></label>
+            <label>I/O <select id="log-io" disabled></select></label>
+            <label>Value (optional) <input id="log-value" list="log-values" placeholder="Any value" disabled></label>
+            <datalist id="log-values"></datalist>
+            <button type="button" id="log-next" disabled>Next event</button>
+          </div>
+          <p id="log-browser-status" class="hint" role="status"></p>
+        </details>
+      </div>
+      <div class="player">
+        <section class="cue-timeline" aria-label="Ingescape cue timeline">
+          <div class="cue-timeline-heading">
+            <span id="timeline-caption" class="hint">Ingescape cues</span>
+            <select id="timeline-scale" aria-label="Cue timeline zoom">
+              <option value="0">Full video</option>
+              <option value="5">±5 s around frame</option>
+              <option value="1">±1 s around frame</option>
+            </select>
+          </div>
+          <div id="cue-track" aria-label="Cue markers">
+            <div id="cue-markers"></div>
+            <div id="frame-playhead" aria-hidden="true" hidden></div>
+          </div>
+          <div class="cue-timeline-heading hint">
+            <span id="timeline-start"></span><output id="timeline-frame"></output><span id="timeline-end"></span>
+          </div>
+          <label id="timeline-group-label" hidden>Choose an event at this marker
+            <select id="timeline-group"></select>
+          </label>
+        </section>
+        <video id="video" playsinline preload="metadata" aria-label="Cockpit video"></video>
+        <div class="player-controls">
+          <button type="button" id="play">Play</button>
+          <div class="step-controls" aria-label="Frame stepping" role="group">
+            <button type="button" id="previous-five" title="Five frames earlier (Shift+Left)">−5</button>
+            <button type="button" id="previous" title="One frame earlier (Left arrow)">−1</button>
+            <button type="button" id="next" title="One frame later (Right arrow)">+1</button>
+            <button type="button" id="next-five" title="Five frames later (Shift+Right)">+5</button>
+          </div>
+          <form class="jump-controls" id="jump-form">
+            <label>Video time (s) <input id="jump-time" type="number" min="0" step="any"></label>
+            <button type="submit" id="go-time" aria-label="Go to video time">Go</button>
+          </form>
+          <form class="jump-controls" id="frame-form">
+            <label>Frame <input id="jump-frame" type="number" min="0" step="1"></label>
+            <button type="submit" id="go-frame" aria-label="Go to frame">Go</button>
+          </form>
+        </div>
+        <output id="position" aria-live="off">Video unavailable</output>
+        <input id="scrub" aria-label="Video frame scrubber" type="range" min="0" max="0" value="0">
+      </div>
+      <div class="controls">
+        <div class="row">
+          <button type="button" id="mark-start" title="Mark start (I)">Mark start</button>
+          <label>Start frame <input id="start" type="number" min="0" step="1"></label>
+          <button type="button" id="mark-end" title="Mark end (O)">Mark end</button>
+          <label>End frame <input id="end" type="number" min="0" step="1"></label>
+          <output id="duration"></output>
+        </div>
+        <p class="hint">Use the first visible movement frame and the frame where the movement ends. Arrow keys step one frame, Shift + arrow steps five, and I / O mark the endpoints.</p>
+        <label>Notes <textarea id="note" rows="2" placeholder="Movement, visibility, or cue details"></textarea></label>
+        <div class="row">
+          <button type="button" id="save" class="primary">Save measurement</button>
+          <button type="button" id="new">New measurement</button>
+          <p id="status" role="status" aria-live="polite"></p>
+        </div>
+        <h3>Saved examples for this action</h3>
+        <p class="hint">Select a saved example to edit it, or click Delete beside it to remove it.</p>
+        <ul id="saved"></ul>
+        <p id="saved-status" class="hint" role="status"></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

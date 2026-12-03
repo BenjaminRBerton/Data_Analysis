@@ -19,7 +19,7 @@ import pandas as pd
 from scipy.stats import mannwhitneyu
 
 from model_validation.outliers import (
-    METHOD, RULE_DESCRIPTION, excluded_counts_label, outlier_mask,
+    METHOD, OUTLIER_LABEL, OUTLIER_POINT, RULE_DESCRIPTION, excluded_counts_label, outlier_mask,
 )
 
 
@@ -28,12 +28,6 @@ DEFAULT_MAPPING = HERE / "action_latency_mapping.json"
 ELIGIBLE_HUMAN_ROLES = {"performer", "supporter"}
 CONTROL_ANTICIPATION_S = 10.0
 POST_TRANSITION_GRACE_S = 0.25
-# The legacy P20 report points to a pre-rename training filename. Use the
-# verified experimental TARS recording when that report entry is unavailable.
-HITLS_RECORDING_CORRECTIONS = {
-    ("P20", "scenario_01_TARS_ingescape.csv"): "scenario_15_TARS_flaps_24LR_ingescape.csv",
-}
-
 
 def _norm(value: object) -> str:
     return str(value or "").strip().casefold()
@@ -149,6 +143,8 @@ def _scenario_observations(
     observation_id: str,
     participant: str,
     rules_by_key: dict[tuple[str, str, str], list[dict]],
+    *,
+    timeline_tasks: list[dict] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     # Local import avoids a module-import cycle while sharing the exact timing
     # alignment (including aborted-fragment handling) with condition validation.
@@ -193,12 +189,6 @@ def _scenario_observations(
         human_role = _norm(state.get("human_role"))
         key = _rule_key(state["procedure"], state["task_object"], state["value"])
         matched_rules = rules_by_key.get(key, [])
-        # Some scenario tasks leave human_role unspecified even though the
-        # recordings contain a pilot/model action (for example PAX SAFETY).
-        # Only exclude a task when it has an explicit, ineligible human role.
-        if human_role and human_role not in ELIGIBLE_HUMAN_ROLES:
-            ineligible_rule_ids.update(rule["id"] for rule in matched_rules)
-            continue
         common = {
             **recording,
             "procedure": state["procedure"],
@@ -211,6 +201,14 @@ def _scenario_observations(
             "task_onset_s": state["timestamp"],
             "window_end_s": nominal_end_s,
         }
+        if timeline_tasks is not None:
+            timeline_tasks.append(common)
+        # Some scenario tasks leave human_role unspecified even though the
+        # recordings contain a pilot/model action (for example PAX SAFETY).
+        # Only exclude a task when it has an explicit, ineligible human role.
+        if human_role and human_role not in ELIGIBLE_HUMAN_ROLES:
+            ineligible_rule_ids.update(rule["id"] for rule in matched_rules)
+            continue
         if not matched_rules:
             unmapped.append(common)
             continue
@@ -357,9 +355,11 @@ def _comparison_frame(observations: pd.DataFrame) -> pd.DataFrame:
 def analyze_action_latency(
     runs: list[Path], participants: list[dict], hitls_root: Path,
     mapping_path: Path = DEFAULT_MAPPING,
-    *, exclude_outliers: bool = True,
+    *, exclude_outliers: bool = True, timeline_tasks: list[dict] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Return observation, mean-comparison, and unmapped-task audit frames."""
+    """Return action audit frames and optionally collect all aligned task onsets."""
+    from model_validation.condition_validation import _hitls_recording_path
+
     rules = load_mapping(mapping_path)
     rules_by_key: dict[tuple[str, str, str], list[dict]] = {}
     for rule in rules:
@@ -371,24 +371,21 @@ def analyze_action_latency(
         path = run / "team-analyzer" / "cassandra_converted.csv"
         if path.is_file():
             found, missing_map = _scenario_observations(
-                path, "MITLS", run.name, "", rules_by_key
+                path, "MITLS", run.name, "", rules_by_key, timeline_tasks=timeline_tasks,
             )
             observations.extend(found)
             unmapped.extend(missing_map)
     for item in participants:
         participant = item["participant"]
         for scenario_file in item["scenario_files"]:
-            path = hitls_root / participant / "scenarios" / scenario_file
-            if not path.is_file():
-                correction = HITLS_RECORDING_CORRECTIONS.get((participant, scenario_file))
-                if correction and path.with_name(correction).is_file():
-                    path = path.with_name(correction)
+            path = _hitls_recording_path(hitls_root, participant, scenario_file)
             found, missing_map = _scenario_observations(
                 path,
                 "HITLS",
                 f"{participant}/{path.name}",
                 participant,
                 rules_by_key,
+                timeline_tasks=timeline_tasks,
             )
             observations.extend(found)
             unmapped.extend(missing_map)
@@ -550,6 +547,7 @@ def plot_action_latency(
         fig, ax = plt.subplots(figsize=(11, fig_height))
         colours = {"MITLS": "#D65F5F", "HITLS": "#4878CF"}
         offsets = {"MITLS": -0.16, "HITLS": 0.16}
+        has_outliers = False
         for side in ("MITLS", "HITLS"):
             mean_column = "model_mean" if side == "MITLS" else "hitls_mean"
             sd_column = "model_sd" if side == "MITLS" else "hitls_sd"
@@ -562,20 +560,25 @@ def plot_action_latency(
                 zorder=4,
             )
             for index, mapping_id in enumerate(summary["mapping_id"]):
-                values = observations.loc[
+                matched = observations.loc[
                     (observations["mapping_id"] == mapping_id)
                     & (observations["side"] == side)
                     & (observations["status"] == "matched")
-                    & ~observations["excluded_outlier"],
-                    "latency_s",
-                ].dropna().to_numpy(dtype=float)
-                if not len(values):
-                    continue
-                jitter = rng.normal(0, 0.035, len(values))
-                ax.scatter(
-                    values, np.full(len(values), y[index] + offsets[side]) + jitter,
-                    s=13, alpha=0.28, color=colours[side], edgecolors="none", zorder=2,
-                )
+                ].dropna(subset=["latency_s"])
+                center = y[index] + offsets[side]
+                values = matched.loc[~matched["excluded_outlier"], "latency_s"].to_numpy(dtype=float)
+                if len(values):
+                    ax.scatter(
+                        values, center + rng.normal(0, 0.035, len(values)),
+                        s=13, alpha=0.28, color=colours[side], edgecolors="none", zorder=2,
+                    )
+                excluded = matched.loc[matched["excluded_outlier"], "latency_s"].to_numpy(dtype=float)
+                if exclude_outliers and len(excluded):
+                    ax.scatter(
+                        excluded, center + rng.normal(0, 0.028, len(excluded)),
+                        s=40, label=None if has_outliers else OUTLIER_LABEL, **OUTLIER_POINT,
+                    )
+                    has_outliers = True
         labels = []
         for _, row in summary.iterrows():
             component = str(row.get("component", "") or "")

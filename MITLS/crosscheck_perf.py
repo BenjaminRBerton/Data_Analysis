@@ -29,6 +29,7 @@ import argparse
 import csv
 import json
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -42,6 +43,11 @@ from statsmodels.stats.multitest import multipletests
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from MITLS.eye_movement.aoi_mapping import classify_fixation_to_aoi
+
 OUT_DIR = HERE / "output"
 TASK_TABLE_PATH = ROOT / "HITLS" / "performance" / "task_crosscheck_aoi_table.csv"
 
@@ -52,15 +58,6 @@ CONDITIONS = ["TARS", "TARP-F", "TARP-S"]
 PAIRWISE = [("TARS", "TARP-S"), ("TARS", "TARP-F"), ("TARP-S", "TARP-F")]
 
 _VALID_AOI = {"TARS", "PFD", "ND", "pedestal", "Outside_Window", "no_intersection"}
-
-_AOI_BOXES: dict[str, object] = {
-    "TARS":            (0, 865, 800, 1374),
-    "PFD":             (1041, 636, 1532, 963),
-    "E_W_CAS":         (1592, 681, 1674, 1038),
-    "ND":              (1719, 682, 2126, 1036),
-    "Central_Console": (1724, 1233, 2282, 1374),
-    "Outside_Window":  [(0, 0, 2555, 344), (0, 0, 924, 852)],
-}
 
 _MITLS_TO_CANON_AOI = {
     "TARS": "TARS",
@@ -121,18 +118,8 @@ def _parse_state_value(val_str: str) -> Optional[dict]:
         return None
 
 
-def _point_in_aoi(x: int, y: int, box: object) -> bool:
-    if isinstance(box, list):
-        return any(_point_in_aoi(x, y, b) for b in box)
-    x0, y0, x1, y1 = box
-    return x0 <= x <= x1 and y0 <= y <= y1
-
-
 def _assign_aoi(x: int, y: int) -> str:
-    for name, box in _AOI_BOXES.items():
-        if _point_in_aoi(x, y, box):
-            return _MITLS_TO_CANON_AOI.get(name, "no_intersection")
-    return _MITLS_TO_CANON_AOI["Other"]
+    return _MITLS_TO_CANON_AOI[classify_fixation_to_aoi(x, y)]
 
 
 def load_task_rules(csv_path: Path) -> list[TaskRule]:

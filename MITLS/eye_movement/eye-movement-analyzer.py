@@ -1,33 +1,20 @@
+import sys
+from pathlib import Path
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 from scipy.ndimage import gaussian_filter
 from PIL import Image
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from MITLS.eye_movement.aoi_mapping import AOI_BOXES as AOI_NAMES, classify_fixation_to_aoi
+
 # Environment dimensions
 ENV_WIDTH = 2555
 ENV_HEIGHT = 1374
-
-# Areas of Interest (AoIs) - defined as (x_min, y_min, x_max, y_max)
-AOI_TARS = (0, 865, 800, 1374)
-AOI_PFD = (1041, 636, 1532, 963)
-AOI_E_W_CAS = (1592, 681, 1674, 1038)
-AOI_ND = (1719, 682, 2126, 1036)
-AOI_CENTRAL_CONSOLE = (1724, 1233, 2282, 1374)
-AOI_OUTSIDE_WINDOW = [
-    (0, 0, 2555, 344),    # Upper window area
-    (0, 0, 924, 852)       # Left window area
-]
-
-# AoI names for easy reference
-AOI_NAMES = {
-    'TARS': AOI_TARS,
-    'PFD': AOI_PFD,
-    'E_W_CAS': AOI_E_W_CAS,
-    'ND': AOI_ND,
-    'Central_Console': AOI_CENTRAL_CONSOLE,
-    'Outside_Window': AOI_OUTSIDE_WINDOW
-}
 
 def parse_eye_movement_file(filename):
     """
@@ -164,47 +151,6 @@ def calculate_dwell_times(timestamps, x_coords, y_coords, threshold=50):
         dwell_times.append(dwell)
     
     return np.array(dwell_times)
-
-
-def point_in_rectangle(x, y, rect):
-    """
-    Check if a point (x, y) is within a rectangle.
-    
-    Parameters:
-    - x, y: point coordinates
-    - rect: tuple (x_min, y_min, x_max, y_max)
-    
-    Returns:
-    - True if point is within rectangle, False otherwise
-    """
-    x_min, y_min, x_max, y_max = rect
-    return x_min <= x <= x_max and y_min <= y <= y_max
-
-
-def classify_fixation_to_aoi(x, y):
-    """
-    Classify a fixation point to an AoI.
-    
-    Parameters:
-    - x, y: fixation coordinates
-    
-    Returns:
-    - AoI name or 'Other' if not in any defined AoI
-    """
-    # Check Outside Window first (it's an OR of two rectangles)
-    if isinstance(AOI_OUTSIDE_WINDOW, list):
-        for rect in AOI_OUTSIDE_WINDOW:
-            if point_in_rectangle(x, y, rect):
-                return 'Outside_Window'
-    
-    # Check other AoIs
-    for aoi_name, aoi_rect in AOI_NAMES.items():
-        if aoi_name == 'Outside_Window':
-            continue  # Already checked
-        if point_in_rectangle(x, y, aoi_rect):
-            return aoi_name
-    
-    return 'Other'
 
 
 def calculate_aoi_metrics(x_coords, y_coords, dwell_times):

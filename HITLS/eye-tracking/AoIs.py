@@ -17,6 +17,10 @@ Output (per participant, per condition) :
   PXX/cleaned/PXX_<COND>_aoi_summary.png / .eps
   PXX/cleaned/PXX_<COND>_aoi_summary.csv
 
+The existing AoI charts and CSVs summarize Fixation within AoIs.
+Separate *_aoi_gaze_time.csv and *_aoi_gaze_time_summary.csv files give
+timestamp-weighted time shares from raw gaze labels over the recorded gaze span.
+
 Cross-participant report :
   compare_performance/aoi_report.txt
   compare_performance/aoi_<COND>.png / .eps
@@ -49,6 +53,11 @@ from collections import defaultdict  # noqa: F401 (kept for potential extension)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 HITLS_DIR  = os.path.dirname(SCRIPT_DIR)
 CMP_DIR    = os.path.join(HITLS_DIR, 'compare_performance')
+PROJECT_ROOT = os.path.dirname(HITLS_DIR)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from model_validation.shared.gaze_time import UNTRACKED, gaze_intervals, gaze_seconds
 
 # ── AoI definitions ─────────────────────────────────────────────────────────────
 # 3D-world object names from SmartEyeProBridge → grouped AoI labels.
@@ -77,7 +86,7 @@ BAR_COLOR = '#7FB3D5'
 # Two consecutive same-AoI samples are in the same fixation bout if their
 # timestamp gap is ≤ this value.  At ~60 Hz a normal gap is ~16 ms; 150 ms
 # (≈ 9 missed frames) is a conservative split threshold.
-GAP_THRESHOLD = 0.150  # seconds
+GAP_THRESHOLD = 1.00  # seconds
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -100,7 +109,7 @@ def extract_condition(filename):
     return None
 
 
-def parse_eye_tracking(filepath):
+def parse_eye_tracking(filepath, *, keep_unmapped=False):
     """
     Parse eye-tracking data from an ingescape CSV file.
 
@@ -164,7 +173,7 @@ def parse_eye_tracking(filepath):
 
             elif src == KEY_N and cur_count == '1':
                 aoi = AOI_MAP.get(row[val_idx])
-                if aoi:
+                if aoi or keep_unmapped:
                     ts_sec = float(row[ts_idx]) * ts_scale
                     samples.append((ts_sec, aoi))
 
@@ -295,7 +304,7 @@ def aggregate_metrics(metrics_list):
 def print_aoi_statistics(metrics, title=''):
     """Print AoI statistics table (matches MITLS format)."""
     print(f"\n{'='*80}")
-    header_txt = f"AREA OF INTEREST (AoI) ANALYSIS"
+    header_txt = "FIXATION WITHIN AOIs"
     if title:
         header_txt += f" — {title}"
     print(header_txt)
@@ -328,6 +337,7 @@ def plot_aoi_metrics(metrics, save_as, title=''):
         return
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 6))
+    fig.suptitle("Fixation within AoIs")
 
     # ── Left: fixation count ──────────────────────────────────────────────────
     bars1 = ax1.bar(range(len(aois)), freqs,
@@ -387,6 +397,20 @@ def export_aoi_metrics_to_csv(metrics, output_path):
     print(f"    Exported {os.path.basename(output_path)}")
 
 
+def export_gaze_time_to_csv(recordings, output_path):
+    """Export raw gaze time over the recorded gaze span of each scenario."""
+    duration = sum(elapsed for _, elapsed in recordings)
+    if duration <= 0:
+        return
+    with open(output_path, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        writer.writerow(['AoI_Name', 'Gaze_Time_s', 'Window_Duration_s', 'Gaze_Time_Percentage'])
+        for aoi in (*AOI_ORDER, UNTRACKED):
+            seconds = sum(times.get(aoi, 0.0) for times, _ in recordings)
+            writer.writerow([aoi, f"{seconds:.6f}", f"{duration:.6f}", f"{100 * seconds / duration:.6f}"])
+    print(f"    Exported {os.path.basename(output_path)}")
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Per-participant analysis
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -419,7 +443,8 @@ def analyse_participant(pid, participant_dir, verbose=True):
         if verbose:
             print(f"\n  ── {fname}")
 
-        samples = parse_eye_tracking(filepath)
+        raw_samples = parse_eye_tracking(filepath, keep_unmapped=True)
+        samples = [(timestamp, label) for timestamp, label in raw_samples if label is not None]
 
         if not samples:
             if verbose:
@@ -446,7 +471,15 @@ def analyse_participant(pid, participant_dir, verbose=True):
                          title=f"{pid} – {cond} – {stem}")
         export_aoi_metrics_to_csv(metrics, csv_path)
 
-        results.setdefault(cond, []).append({'file': fname, 'metrics': metrics})
+        intervals = gaze_intervals(raw_samples, sampled=True)
+        gaze_time = ({}, 0.0)
+        if intervals:
+            start, end = intervals[0][0], intervals[-1][1]
+            gaze_time = gaze_seconds(intervals, start, end), end - start
+            export_gaze_time_to_csv(
+                [gaze_time], os.path.join(cleaned_dir, f"{pid}_{stem}_aoi_gaze_time.csv"),
+            )
+        results.setdefault(cond, []).append({'file': fname, 'metrics': metrics, 'gaze_time': gaze_time})
 
     return results
 
@@ -484,6 +517,10 @@ def run_participant(pid):
         plot_aoi_metrics(agg, save_as=plot_path,
                          title=f"{pid} – {cond} (all scenarios)")
         export_aoi_metrics_to_csv(agg, csv_path)
+        export_gaze_time_to_csv(
+            [s['gaze_time'] for s in scenario_list],
+            os.path.join(cleaned_dir, f"{pid}_{cond}_aoi_gaze_time_summary.csv"),
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -686,13 +723,17 @@ def run_all():
                 agg,
                 os.path.join(cleaned_dir, f"{pid}_{cond}_aoi_summary.csv"),
             )
+            export_gaze_time_to_csv(
+                [s['gaze_time'] for s in scenario_list],
+                os.path.join(cleaned_dir, f"{pid}_{cond}_aoi_gaze_time_summary.csv"),
+            )
 
     # ── Cross-participant text report ─────────────────────────────────────────
     os.makedirs(CMP_DIR, exist_ok=True)
     report_path = os.path.join(CMP_DIR, 'aoi_report.txt')
 
     with open(report_path, 'w', encoding='utf-8') as rpt:
-        rpt.write("HITLS Eye-Tracking: Area of Interest (AoI) Analysis\n")
+        rpt.write("HITLS Eye-Tracking: Fixation within AoIs\n")
         rpt.write("=" * 80 + "\n")
         rpt.write("Method : fixation bouts on SmartEyeProBridge world-object signals\n")
         rpt.write("         count==1 -> mapped AoIs, count==0 -> no_intersection\n")

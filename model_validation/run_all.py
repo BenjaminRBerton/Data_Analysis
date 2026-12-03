@@ -9,9 +9,11 @@ Usage:
     python model_validation/run_all.py
     python model_validation/run_all.py --model-condition CONDITION \
         --hitls-condition CONDITION [--n-reps N] [--no-exclude-outliers]
+        [--hitls-eye-participant P14] [--exclude-hitls-eye-participant P04]
+    python model_validation/run_all.py --latest-mitls-run --hitls-condition CONDITION
 
 With no condition arguments, an interactive selector lists the MITLS
-same-condition aggregates and the available HITLS condition/runway scopes.
+latest completed run, same-condition aggregates, and HITLS condition/runway scopes.
 Use --legacy-three-condition to run the original C1/C2/C3 suite.
 
 Single-condition mode validates timing, human/model action latency, workload,
@@ -324,16 +326,16 @@ def main(n_reps: int = 12) -> None:
     print("=" * 62)
 
 
-def _select(label: str, options: list[str]) -> str:
+def _select(label: str, options: list[str], *, kind: str = "condition") -> str:
     """Prompt for one item from a numbered terminal menu."""
     if not options:
-        raise SystemExit(f"No {label} conditions were discovered.")
+        raise SystemExit(f"No {label} {kind} options were discovered.")
     if not sys.stdin.isatty():
         raise SystemExit(
-            f"A {label} condition is required in non-interactive mode. "
+            f"A {label} {kind} is required in non-interactive mode. "
             "Run with --list-conditions to see the available values."
         )
-    print(f"\nSelect {label} condition:")
+    print(f"\nSelect {label} {kind}:")
     for index, option in enumerate(options, start=1):
         print(f"  {index:>2}. {option}")
     while True:
@@ -349,19 +351,33 @@ def _select(label: str, options: list[str]) -> str:
 def cli() -> int:
     from model_validation.condition_validation import (
         discover_hitls_conditions,
+        discover_latest_mitls_run,
         discover_mitls_conditions,
         resolve_mitls_condition,
         run_condition_validation,
     )
 
     parser = argparse.ArgumentParser(description="Run all MITLS model validation modules.")
-    parser.add_argument(
+    model_selector = parser.add_mutually_exclusive_group()
+    model_selector.add_argument(
         "--model-condition", "--mitls-condition", dest="model_condition",
         help="MITLS aggregate condition name (an unambiguous prefix is accepted)",
+    )
+    model_selector.add_argument(
+        "--latest-mitls-run", action="store_true",
+        help="Use the latest completed individual run directly under MITLS/output",
     )
     parser.add_argument(
         "--hitls-condition",
         help="HITLS condition or runway scope, for example TARP-F or TARP-F-24R",
+    )
+    parser.add_argument(
+        "--hitls-eye-participant",
+        help="Limit HITLS AoI and gaze crosscheck outputs to one participant, e.g. P14",
+    )
+    parser.add_argument(
+        "--exclude-hitls-eye-participant", action="append", default=[], metavar="ID",
+        help="Omit a participant from HITLS AoI and gaze crosscheck outputs. Repeat to omit more IDs.",
     )
     parser.add_argument(
         "--n-reps", type=int, default=None,
@@ -369,7 +385,7 @@ def cli() -> int:
     )
     parser.add_argument(
         "--exclude-outliers", action=argparse.BooleanOptionalAction, default=True,
-        help="Apply Tukey 1.5×IQR to single-condition task timing and action latency "
+        help="Apply Tukey 1.5×IQR to task timing, action latency, and AoI gaze time "
              "(default: enabled)",
     )
     parser.add_argument(
@@ -384,12 +400,17 @@ def cli() -> int:
 
     if args.n_reps is not None and args.n_reps < 1:
         parser.error("--n-reps must be at least 1")
-    if args.legacy_three_condition and (args.model_condition or args.hitls_condition):
-        parser.error("--legacy-three-condition cannot be combined with condition selectors")
+    if args.legacy_three_condition and (
+        args.model_condition or args.hitls_condition or args.hitls_eye_participant is not None
+        or args.exclude_hitls_eye_participant or args.latest_mitls_run
+    ):
+        parser.error("--legacy-three-condition cannot be combined with condition or participant selectors")
 
     mitls_conditions = discover_mitls_conditions()
     hitls_conditions = discover_hitls_conditions()
+    latest_run = discover_latest_mitls_run() if args.list_conditions or not args.model_condition else None
     if args.list_conditions:
+        print(f"Latest MITLS run: {latest_run.name if latest_run is not None else 'unavailable'}")
         print("MITLS aggregate conditions:")
         for condition in mitls_conditions:
             print(f"  {condition}")
@@ -402,18 +423,38 @@ def cli() -> int:
         main(n_reps=args.n_reps or 12)
         return 0
 
-    model_condition = args.model_condition or _select("MITLS", mitls_conditions)
-    try:
-        model_condition = resolve_mitls_condition(model_condition)
-    except ValueError as exc:
-        parser.error(str(exc))
+    latest_option = f"Latest MITLS run ({latest_run.name})" if latest_run is not None else None
+    model_condition = args.model_condition
+    use_latest = args.latest_mitls_run
+    if not model_condition and not use_latest:
+        options = [latest_option, *mitls_conditions] if latest_option is not None else mitls_conditions
+        selected = _select("MITLS", options, kind="source")
+        use_latest = selected == latest_option
+        if not use_latest:
+            model_condition = selected
+    if use_latest:
+        if latest_run is None:
+            parser.error("No completed individual MITLS run was found directly under MITLS/output")
+        if args.n_reps not in (None, 1):
+            parser.error("The latest MITLS run is a single repetition. Use --model-condition for multiple repetitions.")
+    else:
+        try:
+            model_condition = resolve_mitls_condition(model_condition)
+        except ValueError as exc:
+            parser.error(str(exc))
     hitls_condition = args.hitls_condition or _select("HITLS", hitls_conditions)
 
     print("\nSelected validation:")
-    print(f"  MITLS: {model_condition}")
+    print(f"  MITLS: {latest_run.name if use_latest else model_condition}")
     print(f"  HITLS: {hitls_condition}")
-    print(f"  Repetitions: {args.n_reps if args.n_reps else 'all aggregate runs'}")
-    print(f"  Task timing and action latency outlier filtering: "
+    if args.hitls_eye_participant is not None:
+        print(f"  HITLS eye tracking: {args.hitls_eye_participant.strip().upper()}")
+    if args.exclude_hitls_eye_participant:
+        excluded = ", ".join(sorted({pid.strip().upper() for pid in args.exclude_hitls_eye_participant}))
+        print(f"  HITLS eye-tracking exclusions: {excluded}")
+    repetitions = 1 if use_latest else (args.n_reps or "all aggregate runs")
+    print(f"  Repetitions: {repetitions}")
+    print(f"  Task timing, action latency, and AoI gaze time outlier filtering: "
           f"{'on' if args.exclude_outliers else 'off'}")
     try:
         output = run_condition_validation(
@@ -421,6 +462,9 @@ def cli() -> int:
             hitls_condition=hitls_condition,
             n_reps=args.n_reps,
             exclude_outliers=args.exclude_outliers,
+            hitls_eye_participant=args.hitls_eye_participant,
+            exclude_hitls_eye_participants=args.exclude_hitls_eye_participant,
+            model_run=latest_run if use_latest else None,
         )
     except (FileNotFoundError, ValueError, KeyError) as exc:
         print(f"\n[ERROR] Validation could not start: {exc}", file=sys.stderr)

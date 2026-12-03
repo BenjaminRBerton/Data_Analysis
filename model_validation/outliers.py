@@ -1,13 +1,19 @@
-"""Observation-level Tukey fences for validation timing metrics."""
+"""Observation-level Tukey fences for validation metrics."""
 
 import numpy as np
 
 
 METHOD = "Tukey 1.5×IQR"
 MIN_OBSERVATIONS = 5
+OUTLIER_COLOR = "#F3A712"
+OUTLIER_POINT = {
+    "marker": "X", "color": OUTLIER_COLOR, "edgecolors": "#663D00",
+    "linewidths": 0.65, "zorder": 6,
+}
+OUTLIER_LABEL = "Excluded observation"
 RULE_DESCRIPTION = (
-    f"{METHOD}, two-sided, computed separately for MITLS and HITLS per task "
-    "or action mapping using linearly interpolated quartiles. "
+    f"{METHOD}, two-sided, computed separately for MITLS and HITLS per comparison "
+    "metric using linearly interpolated quartiles. "
     f"Groups with fewer than {MIN_OBSERVATIONS} finite observations or zero IQR are retained."
 )
 

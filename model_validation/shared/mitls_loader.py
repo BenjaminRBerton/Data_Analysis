@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import glob
 import re
+import sys
 from pathlib import Path
 from typing import Generator, Optional
 
@@ -27,6 +28,12 @@ import pandas as pd
 
 _HERE = Path(__file__).resolve()
 WORKSPACE_ROOT = _HERE.parents[2]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(WORKSPACE_ROOT))
+
+from MITLS.eye_movement.aoi_mapping import AOI_BOXES as _AOI_BOXES
+from MITLS.eye_movement.aoi_mapping import classify_fixation_to_aoi as _assign_aoi
+
 MITLS_EYE_DIR = WORKSPACE_ROOT / "MITLS" / "eye_movement"
 MITLS_OUTPUT_DIR = MITLS_EYE_DIR / "output"
 
@@ -223,35 +230,6 @@ def load_condition_workload(condition: str) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # Per-run AoI metrics
 # ---------------------------------------------------------------------------
-
-# AoI bounding boxes (pixel coordinates, same as eye-movement-analyzer.py)
-_AOI_BOXES: dict[str, object] = {
-    "TARS":            (0, 865, 800, 1374),
-    "PFD":             (1041, 636, 1532, 963),
-    "E_W_CAS":         (1592, 681, 1674, 1038),
-    "ND":              (1719, 682, 2126, 1036),
-    "Central_Console": (1724, 1233, 2282, 1374),
-    "Outside_Window":  [
-        (0, 0, 2555, 344),   # upper window
-        (0, 0, 924, 852),    # left window
-    ],
-}
-
-
-def _point_in_aoi(x: int, y: int, box: object) -> bool:
-    """Return True if (x, y) falls inside a bounding box (or list of boxes)."""
-    if isinstance(box, list):
-        return any(_point_in_aoi(x, y, b) for b in box)
-    x0, y0, x1, y1 = box
-    return x0 <= x <= x1 and y0 <= y <= y1
-
-
-def _assign_aoi(x: int, y: int) -> str:
-    for name, box in _AOI_BOXES.items():
-        if _point_in_aoi(x, y, box):
-            return name
-    return "Other"
-
 
 def load_aoi_metrics(run_dir: str | Path) -> pd.DataFrame:
     """Compute AoI metrics from the raw eye-movement trace of a run directory.

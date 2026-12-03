@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MITLS–HITLS action timeline</title>
+<style>
+  :root { font: 14px system-ui, sans-serif; color: #202b39; background: #f4f6f9;
+    --mitls: #a43b36; --hitls: #285c9a; --excluded: #9a6100; }
+  body { margin: 0; }
+  header { position: sticky; top: 0; z-index: 4; background: #fff; padding: 16px 22px 0;
+    box-shadow: 0 1px 5px #24354824; }
+  h1 { margin: 0; font-size: 1.35rem; }
+  p { margin: 7px 0; }
+  .help { color: #415169; font-size: .87rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 13px 0; }
+  .controls label { display: inline-flex; align-items: center; gap: 6px; }
+  select { max-width: min(41vw, 540px); }
+  #status { min-height: 1.2em; }
+  #status.error { color: #9b2020; }
+  .heads { display: grid; grid-template-columns: 31% 19% 19% 31%; text-align: center;
+    border-top: 1px solid #dce2ea; padding: 8px 0; font-weight: 700; }
+  .left { color: var(--mitls); } .right { color: var(--hitls); }
+  #timeline-wrap { overflow-x: auto; padding: 0 22px 24px; }
+  #timeline { position: relative; min-width: 760px; background: #fff; }
+  .band, .transition, .transition-edge, .guide, .ruler, .task, .task-connector,
+  .card, .dot, .whisker, .leader { position: absolute; box-sizing: border-box; }
+  .band, .transition, .transition-edge, .task { width: 19%; }
+  :is(.band, .transition, .transition-edge, .task, .task-connector).left { left: 31%; }
+  :is(.band, .transition, .transition-edge, .task, .task-connector).right { left: 50%; }
+  .transition { z-index: 1; pointer-events: none; }
+  .transition-edge { z-index: 1; border-top: 2px solid; opacity: .4; filter: blur(1px); pointer-events: none; }
+  .guide { left: 0; right: 0; height: 0; border-top: 1px solid #c5cede70; pointer-events: none; }
+  .ruler { left: 31%; right: 31%; top: 0; bottom: 0; border-inline: 1px solid #c5cede;
+    z-index: 2; pointer-events: none; }
+  .ruler::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px solid #c5cede; }
+  .task { z-index: 2; height: 20px; padding: 2px 5px; overflow: hidden; white-space: nowrap;
+    text-overflow: ellipsis; font-size: .82rem; color: #202b39; border-left: 3px solid transparent; }
+  .task-connector { z-index: 2; border-left: 1px dotted currentColor; opacity: .65; pointer-events: none; }
+  .task strong { margin-right: .45rem; font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .card { width: 28%; height: 48px; background: #fff; border: 1px solid currentColor;
+    border-radius: 5px; padding: 5px 7px; overflow: hidden; line-height: 1.25; box-shadow: 0 1px 3px #24354816; }
+  .card.left { left: .6%; } .card.right { right: .6%; }
+  .card.missing { border-style: dashed; color: #566171; }
+  .card.excluded, .dot.excluded { color: var(--excluded); }
+  .card strong, .card small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card small { color: #415169; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .dot, .whisker, .leader { pointer-events: none; }
+  .dot { width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: currentColor; z-index: 2; }
+  .dot.left, .leader.left { left: 29.8%; } .dot.right, .leader.right, .whisker { left: 70.2%; }
+  .leader { border-left: 1px solid currentColor; }
+  .leader::after { content: ''; display: block; position: absolute; width: 10px; border-top: 1px solid currentColor; }
+  .leader.left::after { right: 0; } .leader.right::after { left: 0; }
+  .leader.to-bottom::after { bottom: 0; }
+  .whisker { width: 2px; background: var(--hitls); }
+  .whisker::before, .whisker::after { content: ''; position: absolute; width: 10px; left: -4px;
+    border-top: 2px solid var(--hitls); }
+  .whisker::before { top: 0; } .whisker::after { bottom: 0; }
+  @media (max-width: 760px) { header { position: static; } .heads { display: none; } }
+</style>
+</head>
+<body>
+<header id="top">
+  <h1>MITLS–HITLS action timeline</h1>
+  <p class="help">The center shows the selected MITLS task onsets and the mean HITLS task onsets, measured from each recording’s first aligned task. HITLS transitions soften with onset variability. HITLS actions use the mean HITLS task onset plus the mean action latency. Action whiskers span ±1 SD.</p>
+  <div class="controls">
+    <label>Load validation CSVs <input id="files" type="file" accept=".csv,text/csv" multiple></label>
+    <label>MITLS run <select id="run" disabled></select></label>
+    <label>Jump to <select id="jump" disabled></select></label>
+    <label>Zoom <input id="zoom" type="range" min="4" max="28" value="10"></label>
+    <label><input id="include-excluded" type="checkbox"> Include flagged HITLS observations</label>
+  </div>
+  <p id="status" class="help" role="status">Open action_latency_observations.csv from a validation run. Include task_timeline_observations.csv to show every task, or use action_latency_unmapped_tasks.csv for older reports.</p>
+  <div class="heads"><span class="left">MITLS recorded actions</span><span class="left">MITLS tasks</span><span class="right">HITLS mean task onsets</span><span class="right">HITLS actions · mean ± SD</span></div>
+</header>
+<main id="timeline-wrap"><div id="timeline" aria-label="Aligned action timelines"></div></main>
+<script id="timeline-data" type="application/json">null</script>
+<script src="timeline_shared.js"></script>
+<script src="timeline_compare.js"></script>
+</body>
+</html>

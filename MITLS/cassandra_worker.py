@@ -10,6 +10,7 @@ import argparse
 import csv
 import json
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,8 @@ from convert_cassandra_to_team_analyzer import (
 CASSANDRA_HOST = "127.0.0.1"
 CASSANDRA_PORT = 9042
 CASSANDRA_KEYSPACE = "ingescape"
+RUN_READY_TIMEOUT_S = 15
+RUN_READY_POLL_S = 1
 
 
 def connect():
@@ -42,9 +45,9 @@ def connect():
 
 
 def completed_run(rows):
-    """Return the most recent completed run contained in ordered rows."""
+    """Return the newest run only if its end signal has been recorded."""
     active_start = None
-    completed = []
+    completed = None
     for index, row in enumerate(rows):
         if (
             row.agent == "Cognitive_Model"
@@ -57,16 +60,67 @@ def completed_run(rows):
             and row.agent == "TARS Agent"
             and row.source == "end_signal"
         ):
-            completed.append((active_start, index))
+            completed = (active_start, index)
             active_start = None
-    if not completed:
+    if active_start is not None or completed is None:
         return None
-    start_index, end_index = completed[-1]
+    start_index, end_index = completed
     return rows[start_index : end_index + 1]
 
 
+def latest_recording(session):
+    """Read the newest recording, including one with no events yet."""
+    records = session.execute(
+        "SELECT id, name, tag, start_date, start_time, duration_us FROM record",
+        timeout=60,
+    )
+    return max(records, key=lambda record: record.id.time, default=None)
+
+
+def wait_for_latest_run(session):
+    """Wait for Cassandra to persist the run markers for the current recording."""
+    deadline = time.monotonic() + RUN_READY_TIMEOUT_S
+    announced_record = None
+    while True:
+        record = latest_recording(session)
+        if record is not None:
+            name = record.name or str(record.id)
+            partitions = session.execute(
+                "SELECT DISTINCT record_id, bucket_id FROM event", timeout=60
+            )
+            buckets = sorted(
+                partition.bucket_id for partition in partitions
+                if partition.record_id == record.id
+            )
+            rows = []
+            for bucket in buckets:
+                rows.extend(session.execute(
+                    "SELECT * FROM event WHERE record_id=%s AND bucket_id=%s",
+                    (record.id, bucket),
+                    timeout=60,
+                ))
+            rows.sort(key=lambda row: (row.time_us, row.id.time))
+            run = completed_run(rows)
+            if run:
+                return record, run, len(buckets)
+            if record.id != announced_record:
+                print(f"Waiting for the latest run in '{name}' to reach Cassandra.")
+                announced_record = record.id
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if record is None:
+                raise RuntimeError("No Cassandra recording found.")
+            raise RuntimeError(
+                f"The latest run in '{name}' ({record.id}) has no recorded "
+                "Cognitive_Model/start=true and TARS Agent/end_signal pair. "
+                "Trigger analysis again after Cassandra has recorded the run."
+            )
+        time.sleep(min(RUN_READY_POLL_S, remaining))
+
+
 def fetch_latest_run(base_dir, run_number):
-    """Export and convert the newest completed Cassandra recording."""
+    """Export and convert the latest run from the current Cassandra recording."""
     raw_export_path = base_dir / "cassandra_event_export.csv"
     converted_path = base_dir / "team-analyzer" / "cassandra_converted.csv"
     cluster = session = None
@@ -81,58 +135,24 @@ def fetch_latest_run(base_dir, run_number):
 
         if is_bucketed_schema:
             print("Detected bucketed Cassandra recorder schema.")
-            partitions = list(
-                session.execute(
-                    "SELECT DISTINCT record_id, bucket_id FROM event", timeout=60
-                )
+            record, run_rows, bucket_count = wait_for_latest_run(session)
+            recording_name = record.name or str(record.id)
+            metadata = {
+                "condition_name": recording_name,
+                "recording_id": str(record.id),
+                "tag": record.tag,
+                "start_date": str(record.start_date),
+                "start_time": str(record.start_time),
+                "duration_us": record.duration_us,
+            }
+            print(f"✓ Selected recording: {record.id}")
+            print(f"  Condition name: {recording_name}")
+            print(f"  Recording started: {datetime_from_uuid1(record.id)} UTC")
+            print(f"  Buckets scanned: {bucket_count}")
+            print(
+                f"  Run interval: {run_rows[0].time_us / 1_000_000:.3f}s"
+                f" to {run_rows[-1].time_us / 1_000_000:.3f}s"
             )
-            recordings = {}
-            for partition in partitions:
-                recordings.setdefault(partition.record_id, []).append(
-                    partition.bucket_id
-                )
-
-            for record_id in sorted(
-                recordings, key=lambda value: value.time, reverse=True
-            ):
-                recording_rows = []
-                for bucket_id in sorted(recordings[record_id]):
-                    recording_rows.extend(
-                        session.execute(
-                            "SELECT * FROM event WHERE record_id=%s AND bucket_id=%s",
-                            (record_id, bucket_id),
-                            timeout=60,
-                        )
-                    )
-                recording_rows.sort(key=lambda row: (row.time_us, row.id.time))
-                candidate = completed_run(recording_rows)
-                if not candidate:
-                    continue
-
-                run_rows = candidate
-                record = session.execute(
-                    "SELECT name, tag, start_date, start_time, duration_us "
-                    "FROM record WHERE id=%s",
-                    (record_id,),
-                ).one()
-                recording_name = record.name if record and record.name else str(record_id)
-                metadata = {
-                    "condition_name": recording_name,
-                    "recording_id": str(record_id),
-                    "tag": record.tag if record else "",
-                    "start_date": str(record.start_date) if record else "",
-                    "start_time": str(record.start_time) if record else "",
-                    "duration_us": record.duration_us if record else None,
-                }
-                print(f"✓ Selected recording: {record_id}")
-                print(f"  Condition name: {recording_name}")
-                print(f"  Recording started: {datetime_from_uuid1(record_id)} UTC")
-                print(f"  Buckets scanned: {len(recordings[record_id])}")
-                print(
-                    f"  Run interval: {candidate[0].time_us / 1_000_000:.3f}s"
-                    f" to {candidate[-1].time_us / 1_000_000:.3f}s"
-                )
-                break
         else:
             print("Detected legacy Cassandra recorder schema.")
             rows = list(session.execute("SELECT * FROM event LIMIT 100000", timeout=60))
@@ -207,16 +227,15 @@ def clear_database():
             cluster.shutdown()
 
 
-def active_condition():
-    """Return the name of the newest named Cassandra recording."""
+def active_condition(run_number):
+    """Return the condition of the same current recording used for extraction."""
     cluster = session = None
     try:
         cluster, session = connect()
-        records = list(session.execute("SELECT id, name FROM record"))
-        named = [record for record in records if record.name]
-        condition_name = (
-            max(named, key=lambda record: record.id.time).name if named else None
-        )
+        if "record" not in cluster.metadata.keyspaces[CASSANDRA_KEYSPACE].tables:
+            return {"ok": True, "condition_name": run_number}
+        record = latest_recording(session)
+        condition_name = (record.name or str(record.id)) if record is not None else None
         return {"ok": True, "condition_name": condition_name}
     finally:
         if session is not None:
@@ -244,7 +263,7 @@ def main():
         if args.action == "fetch":
             result = fetch_latest_run(args.base_dir.resolve(), args.run_number)
         elif args.action == "condition":
-            result = active_condition()
+            result = active_condition(args.run_number)
         else:
             result = clear_database()
     except Exception as exc:
