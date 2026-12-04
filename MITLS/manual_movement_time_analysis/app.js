@@ -8,6 +8,7 @@ let scenario;
 let frames = [];
 let videoDuration = 0;
 let cues = [];
+let taskOnsets = [];
 let anchor = null;
 let editing = null;
 let editingManual = null;
@@ -51,18 +52,20 @@ function option(label, value) {
 function actionTable() {
   const query = $("action-search").value.trim().toLowerCase();
   const visible = catalog.actions.filter((action) =>
-    [action.production, action.name, ...action.parameters].join(" ").toLowerCase().includes(query));
+    [action.label, ...action.productions, action.model_production, action.name, ...action.parameters]
+      .join(" ").toLowerCase().includes(query));
   $("actions").replaceChildren(...visible.map((action) => {
     const row = document.createElement("tr");
     row.classList.toggle("selected", action.id === actionId);
     const button = document.createElement("button");
     button.className = "action-link";
-    button.textContent = action.production;
+    button.textContent = action.label;
     button.setAttribute("aria-pressed", String(action.id === actionId));
     button.addEventListener("click", () => selectAction(action.id));
     const command = document.createElement("span");
     command.className = "command";
-    command.textContent = `L${action.line} · ${[action.name, ...action.parameters.filter(Boolean)].join(" ")}`;
+    const source = action.lisp_status === "current" ? `L${action.line}` : "Earlier model";
+    command.textContent = `${source} · ${[action.name, ...action.parameters.filter(Boolean)].join(" ")}`;
     button.append(command);
     row.insertCell().append(button);
     for (const x of [action.n, action.mean_s?.toFixed(3) ?? "—", action.sd_s?.toFixed(3) ?? "—"]) {
@@ -75,12 +78,15 @@ function actionTable() {
 function showAction() {
   const action = catalog.actions.find((item) => item.id === actionId);
   if (!action) return;
-  $("selected-action").textContent = action.production;
+  $("selected-action").textContent = action.label;
   const durations = Object.entries(action.durations).map(([slot, value]) => `${slot} ${value ?? "—"}`);
   const goal = Object.values(action.goal).filter(Boolean);
+  const current = action.lisp_status === "current";
   $("action-details").textContent = [
-    `Lisp line ${action.line}`, [action.name, ...action.parameters.filter(Boolean)].join(" "),
-    goal.join(" / "), `Model durations (s) · ${durations.join(" · ")}`,
+    current ? `Lisp line ${action.line} · ${action.model_production}` : "Earlier model production",
+    [action.name, ...action.parameters.filter(Boolean)].join(" "),
+    goal.join(" / "), current ? `Model durations (s) · ${durations.join(" · ")}` : "",
+    action.productions.length > 1 ? action.productions.join(" / ") : "",
   ].filter(Boolean).join(" | ");
   actionTable();
   savedList();
@@ -99,6 +105,14 @@ function savedList() {
       button.textContent = `${row.scenario} · frames ${row.start_frame}–${row.end_frame} · ${row.duration_s.toFixed(3)} s`;
       button.addEventListener("click", () => openMeasurement(row));
     }
+    button.title = row.source_action;
+    item.append(button);
+    if (!row.counted_in_summary) {
+      const copy = document.createElement("span");
+      copy.className = "hint";
+      copy.textContent = " · Counterpart copy, omitted from statistics";
+      item.append(copy);
+    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "delete-measurement";
@@ -106,7 +120,7 @@ function savedList() {
     remove.title = `Delete ${button.textContent}`;
     remove.disabled = saving;
     remove.addEventListener("click", () => deleteMeasurement(row, button.textContent));
-    item.append(button, remove);
+    item.append(remove);
     return item;
   }));
   if (!rows.length) {
@@ -180,6 +194,7 @@ async function loadCues(search = "", auto = false) {
   const request = ++cueRequest;
   const selection = generation;
   cues = [];
+  taskOnsets = [];
   $("cue").replaceChildren();
   renderTimeline();
   if (!scenario?.csv || !actionId) {
@@ -193,13 +208,14 @@ async function loadCues(search = "", auto = false) {
     const result = await get(api("cues", { scenario: scenario.id, action: actionId, search }));
     if (request !== cueRequest || selection !== generation) return;
     cues = result.cues;
+    taskOnsets = result.task_onsets;
     renderTimeline();
     $("cue").replaceChildren(...cues.map((cue, i) =>
       option(`${cue.time.toFixed(3)} s · ${cue.kind} · ${cue.label}${cue.context ? ` · ${cue.context}` : ""}`, i)));
     $("cue-status").textContent = cues.length
       ? `${cues.length}${cues.length < result.total ? ` of ${result.total}` : ""} cues. Use the video to confirm the pilot and movement.`
       : "No matching cue. Search cockpit events or locate the movement directly in the video.";
-    if (auto && cues.length && frames.length && Number.isFinite(currentOffset())) jumpCue(false);
+    if (auto && video.readyState >= 2) jumpCue(false);
   } catch (error) {
     if (request === cueRequest && selection === generation) $("cue-status").textContent = error.message;
   }
@@ -214,6 +230,7 @@ async function loadScenario(measurement = null) {
   video.removeAttribute("src");
   video.load();
   frames = [];
+  videoDuration = 0;
   seekingFrame = null;
   clearMeasurement();
   $("position").textContent = scenario?.video ? "Indexing video frames…" : "Video unavailable";
@@ -256,7 +273,7 @@ async function loadScenario(measurement = null) {
       updateDuration();
     } else {
       await cueLoading;
-      if (selection === generation && !editing && cues.length && Number.isFinite(currentOffset())) jumpCue(false);
+      if (selection === generation && !editing) jumpCue(false);
     }
   } catch (error) {
     if (selection === generation) {
@@ -446,18 +463,24 @@ async function nextLogEvent() {
 }
 
 function jumpCue(explicit = true) {
-  const cue = cues[Number($("cue").value)];
   const offset = currentOffset();
-  if (!cue || !Number.isFinite(offset) || !frames.length) return;
+  if (!Number.isFinite(offset) || !frames.length) return;
+  const index = explicit ? $("cue").selectedIndex : cues.findIndex((cue) => cueInVideo(cue, offset));
+  const cue = cues[index];
+  if (!cue) return;
   // timeline.html uses CSV elapsed = video elapsed + offset.
-  const time = cue.time - offset;
-  if (time < frames[0] || time >= videoDuration) {
+  if (!cueInVideo(cue, offset)) {
     if (explicit) status("This cue falls outside the video. Check the sync offset or select another cue.", true);
     return;
   }
-  anchor = cue;
-  seek(frameAt(time));
-  if (explicit) status(`Cue at ${time.toFixed(3)} s in the video. Mark both movement endpoints to save.`);
+  $("cue").selectedIndex = index;
+  jumpTimelineCue(cue);
+  if (explicit) status(`Cue at ${(cue.time - offset).toFixed(3)} s in the video. Mark both movement endpoints to save.`);
+}
+
+function cueInVideo(cue, offset) {
+  const time = cue.time - offset;
+  return time >= frames[0] && time < videoDuration;
 }
 
 async function loadTimelineChannel() {
@@ -500,11 +523,12 @@ function jumpTimelineCue(cue) {
   const offset = currentOffset();
   if (!frames.length || !Number.isFinite(offset)) return;
   const time = cue.time - offset;
-  if (time < frames[0] || time >= videoDuration) return;
+  if (!cueInVideo(cue, offset)) return;
   const frame = frameAt(time);
   anchor = cue;
   logHit = cue.index == null ? null : { frame, index: cue.index };
-  if (cue.index == null) $("cue").value = String(cues.indexOf(cue));
+  const selectedIndex = cues.indexOf(cue);
+  if (selectedIndex >= 0) $("cue").selectedIndex = selectedIndex;
   seek(frame, true);
   $("timeline-caption").textContent = `${shortCue(cue)} · ${time.toFixed(3)} s`;
 }
@@ -521,7 +545,9 @@ function showTimelineGroup(group) {
 function renderTimeline(recenter = false) {
   const track = $("cue-track");
   const markers = $("cue-markers");
+  const onsetMarkers = $("task-onset-markers");
   markers.replaceChildren();
+  onsetMarkers.replaceChildren();
   $("timeline-group-label").hidden = true;
   timelineGroup = [];
   const offset = currentOffset();
@@ -554,15 +580,23 @@ function renderTimeline(recenter = false) {
     caption.textContent = "Enter a sync offset to place Ingescape cues.";
     return;
   }
-  if (channel && timelineLoading) {
-    caption.textContent = `Loading ${channel} cues…`;
-    return;
+  const withinTimeline = (cue) => cueInVideo(cue, offset)
+    && cue.time - offset >= start && cue.time - offset <= end;
+  for (const onset of taskOnsets.filter(withinTimeline)) {
+    const tick = document.createElement("button");
+    tick.type = "button";
+    tick.className = "task-onset-marker";
+    tick.style.left = `${100 * (onset.time - offset - start) / (end - start)}%`;
+    tick.title = `Task onset · ${onset.label} · video ${(onset.time - offset).toFixed(3)} s`;
+    tick.setAttribute("aria-label", tick.title);
+    tick.addEventListener("click", () => jumpTimelineCue(onset));
+    onsetMarkers.append(tick);
   }
   const visible = (channel ? timelineChannel : cues)
-    .filter((cue) => cue.time - offset >= Math.max(start, frames[0])
-      && cue.time - offset <= end && cue.time - offset < videoDuration)
+    .filter((cue) => cue.kind !== "task onset" && withinTimeline(cue))
     .sort((a, b) => a.time - b.time);
-  caption.textContent = `${channel || "Ingescape cues"} · ${visible.length} in view`;
+  caption.textContent = channel && timelineLoading
+    ? `Loading ${channel} cues…` : `${channel || "Ingescape cues"} · ${visible.length} in view`;
   const width = track.clientWidth;
   if (!width) return;
   const clusters = [];
@@ -756,6 +790,7 @@ $("offset").addEventListener("change", () => {
   logHit = null;
   if (scenario) offsets.set(scenario.id, currentOffset() ?? "");
   syncField();
+  if (!editing && !anchor && !$("start").value && !$("end").value) jumpCue(false);
 });
 $("jump-cue").addEventListener("click", () => jumpCue());
 $("suggested").addEventListener("click", () => loadCues());
@@ -786,6 +821,19 @@ $("log-search-form").addEventListener("submit", (event) => {
 $("play").addEventListener("click", () => {
   if (video.paused) video.play().catch((error) => status(error.message, true));
   else video.pause();
+});
+$("mute").addEventListener("click", () => {
+  if (video.volume === 0) video.volume = 1;
+  else video.muted = !video.muted;
+});
+$("volume").addEventListener("input", () => {
+  video.volume = $("volume").valueAsNumber;
+  video.muted = false;
+});
+video.addEventListener("volumechange", () => {
+  const silent = video.muted || video.volume === 0;
+  $("mute").textContent = silent ? "Unmute" : "Mute";
+  $("volume").value = video.muted ? 0 : video.volume;
 });
 video.addEventListener("play", () => { $("play").textContent = "Pause"; });
 video.addEventListener("pause", () => { $("play").textContent = "Play"; });
@@ -828,7 +876,7 @@ document.addEventListener("keydown", (event) => {
 async function init() {
   catalog = await get("/api/catalog");
   const participants = [...new Set(catalog.scenarios.map((item) => item.participant))];
-  $("coverage").textContent = `${catalog.actions.length} action blocks · ${new Set(catalog.actions.map((a) => a.production)).size} productions`;
+  $("coverage").textContent = `${catalog.actions.length} movement rows`;
   $("participant").replaceChildren(...participants.map((pid) => option(pid, pid)));
   const first = catalog.scenarios.find((item) => item.csv && item.video && item.offset_s !== null)
     ?? catalog.scenarios.find((item) => item.video);

@@ -41,6 +41,8 @@ video { display: block; width: 100%; height: min(47vh, 520px); background: #080d
 .step-controls, .jump-controls { display: flex; align-items: end; gap: .25rem; flex-shrink: 0; }
 .jump-controls label { white-space: nowrap; }
 .step-controls button { min-width: 2.2rem; }
+.audio-controls { display: flex; align-items: end; gap: .35rem; flex-shrink: 0; }
+#volume { width: 6rem; padding: 0; accent-color: #80ddc2; }
 #manual-status { margin-top: .3rem; }
 #manual-status.error { color: #ffae9e; }
 #log-browser summary { cursor: pointer; color: #9ae8d1; }
@@ -49,14 +51,20 @@ video { display: block; width: 100%; height: min(47vh, 520px); background: #080d
 .cue-timeline { padding: .35rem .65rem .45rem; margin-bottom: .6rem; }
 .cue-timeline-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 #timeline-scale { font-size: .76rem; padding: .2rem .4rem; }
-#cue-track { height: 36px; position: relative; margin: .1rem .55rem 0; }
-#cue-track::before, #cue-track::after { content: ""; position: absolute; left: 0; right: 0; border-top: 1px solid #4a6162; pointer-events: none; }
+#cue-track { height: 53px; position: relative; margin: .1rem .55rem 0; }
+#cue-track::before, #cue-track::after, #task-onset-markers::before { content: ""; position: absolute; left: 0; right: 0; border-top: 1px solid #4a6162; pointer-events: none; }
 #cue-track::before { top: 22px; }
-#cue-track::after { top: 32px; }
+#task-onset-markers::before { top: 35px; }
+#cue-track::after { top: 48px; }
+.onset-key { margin-left: auto; color: #e1b5ff; white-space: nowrap; }
+.onset-key::before { content: ""; display: inline-block; width: 2px; height: .8em; margin-right: .3rem; background: currentColor; }
+.task-onset-marker { position: absolute; top: 28px; width: 12px; height: 14px; transform: translateX(-50%); padding: 0; border: 0; background: transparent; z-index: 1; }
+.task-onset-marker::before { content: ""; display: block; width: 2px; height: 100%; margin: auto; background: #e1b5ff; }
+.task-onset-marker:hover::before, .task-onset-marker:focus-visible::before { width: 4px; }
 .cue-marker { position: absolute; transform: translateX(-50%); top: 16px; padding: 0; width: 12px; height: 13px; background: #2b6155; border-color: #a4e5d1; border-radius: 3px; }
 .cue-marker.is-group { width: 19px; height: 16px; top: 14px; font-size: .63rem; }
 .cue-marker span { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .68rem; color: #a4e5d1; }
-#frame-playhead { position: absolute; top: 27px; height: 10px; width: 2px; background: #ffcd81; transform: translateX(-50%); pointer-events: none; }
+#frame-playhead { position: absolute; top: 43px; height: 10px; width: 2px; background: #ffcd81; transform: translateX(-50%); pointer-events: none; }
 #timeline-frame { color: #ffcd81; }
 #timeline-group-label { margin-top: .35rem; }
 #timeline-group-label[hidden] { display: none; }

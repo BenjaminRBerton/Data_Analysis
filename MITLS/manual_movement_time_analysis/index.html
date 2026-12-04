@@ -66,6 +66,7 @@
         <section class="cue-timeline" aria-label="Ingescape cue timeline">
           <div class="cue-timeline-heading">
             <span id="timeline-caption" class="hint">Ingescape cues</span>
+            <span class="onset-key hint">Task onset</span>
             <select id="timeline-scale" aria-label="Cue timeline zoom">
               <option value="0">Full video</option>
               <option value="5">±5 s around frame</option>
@@ -74,6 +75,7 @@
           </div>
           <div id="cue-track" aria-label="Cue markers">
             <div id="cue-markers"></div>
+            <div id="task-onset-markers"></div>
             <div id="frame-playhead" aria-hidden="true" hidden></div>
           </div>
           <div class="cue-timeline-heading hint">
@@ -100,6 +102,10 @@
             <label>Frame <input id="jump-frame" type="number" min="0" step="1"></label>
             <button type="submit" id="go-frame" aria-label="Go to frame">Go</button>
           </form>
+          <div class="audio-controls" role="group" aria-label="Audio">
+            <button type="button" id="mute">Mute</button>
+            <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="1"></label>
+          </div>
         </div>
         <output id="position" aria-live="off">Video unavailable</output>
         <input id="scrub" aria-label="Video frame scrubber" type="range" min="0" max="0" value="0">

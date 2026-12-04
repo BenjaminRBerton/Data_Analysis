@@ -92,6 +92,9 @@ def impulsion_input_callback(io_type, name, value_type, value, my_data):
         aggregate_daily_results()
     if name == "reset":
         analysis_number = 0
+        igs.output_set_int("counter", 0)
+    if name == "add":
+        igs.output_set_int("counter", igs.output_int("counter") + 1)
 
     # Update the label for impulsion
     
@@ -107,12 +110,15 @@ agent = Echo()
 igs.input_create("reset", igs.IMPULSION_T, None)
 igs.input_create("launch_analysis", igs.IMPULSION_T, None)
 igs.input_create("aggregate_results", igs.IMPULSION_T, None)
+igs.input_create("add", igs.IMPULSION_T, None)
 igs.output_create("analysis_complete", igs.IMPULSION_T, None)
 igs.output_create("aggregation_complete", igs.IMPULSION_T, None)
+igs.output_create("counter", igs.INTEGER_T, 0)
 
 igs.observe_input("reset", impulsion_input_callback, agent)
 igs.observe_input("launch_analysis", impulsion_input_callback, agent)
 igs.observe_input("aggregate_results", impulsion_input_callback, agent)
+igs.observe_input("add", impulsion_input_callback, agent)
 
 igs.log_set_console(True)
 igs.log_set_console_level(igs.LOG_INFO)

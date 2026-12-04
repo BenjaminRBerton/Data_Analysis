@@ -15,6 +15,7 @@ import statistics
 import subprocess
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,7 @@ DURATION_SLOTS = ("preparation", "initiation", "execution", "finish")
 MEASUREMENT_FIELDS = (
     "id", "action", "scenario", "start_frame", "end_frame", "start_s", "end_s",
     "anchor_csv_s", "anchor_label", "offset_s", "note", "video_name", "duration_s", "entry_type",
+    "source_action", "counted_in_summary",
 )
 MANUAL = re.compile(r"^\s*isa\s+customized-manual-action\s*$", re.I)
 BUFFER = re.compile(r"^\s*[=+?\-][\w-]+>\s*$")
@@ -71,6 +73,32 @@ def parse_actions(path: Path) -> list[dict]:
     return actions
 
 
+def load_actions(lisp: Path) -> list[dict]:
+    """Keep the measurement catalog available when the active model is shorter."""
+    reference = json.loads((UI / "reference_actions.json").read_text(encoding="utf-8"))
+    actions = {
+        action["id"]: action | {
+            "lisp_status": "reference",
+            "line": None,
+            "durations": dict.fromkeys(DURATION_SLOTS),
+        }
+        for action in reference["actions"]
+    }
+    for action in parse_actions(lisp):
+        model_production = action["production"]
+        production = re.sub(r"^t-[ei]-", "", model_production)
+        if model_production == "t-i-approve-rudder-trim-after-pfd":
+            production = "start-rudder-trim-human-is-not-performer"
+        key = f"{production}:{action['id'].rsplit(':', 1)[1]}"
+        if actions.get(key, {}).get("model_production") == production:
+            continue
+        actions[key] = action | {
+            "id": key, "production": production,
+            "lisp_status": "current", "model_production": model_production,
+        }
+    return list(actions.values())
+
+
 def normalized(value: object) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
@@ -86,33 +114,185 @@ def goal_matches(goal_value: str | None, log_value: str) -> bool:
     return not goal_value or goal_value.startswith(("=", "?")) or normalized(goal_value) == normalized(log_value)
 
 
-def action_rules(action: dict, rules: list[dict]) -> list[dict]:
-    source, value, *_ = action["parameters"]
-    if action["name"] == "agent-actuate-trim-rudder":
-        source, value = "trim_rudder", None
-    if not source or source.startswith("="):
-        return []
-    return [
-        rule for rule in rules
-        if any(
-            spec["source"] == source and (
-                not spec.get("values") or not value or value.startswith("=")
-                or any(value_equal(value, expected) for expected in spec["values"])
-            )
-            for spec in rule.get("model_events", [])
-        )
-    ]
+@dataclass(frozen=True)
+class CueChannel:
+    agent: str
+    sources: tuple[str, ...]
+    value: str | None = None
+    not_value: str | None = None
+    transition: bool = False
+    rising_to: float | None = None
+
+    def matches(self, event: dict) -> bool:
+        if normalized(event["agent"]) != normalized(self.agent) or normalized(event["source"]) not in self.sources:
+            return False
+        value = event["value"]
+        if self.value is not None and not value_equal(value, self.value):
+            return False
+        if self.not_value is not None and value_equal(value, self.not_value):
+            return False
+        if self.transition and event["previous"] is None:
+            return False
+        if self.rising_to is None:
+            return True
+        try:
+            previous, current = float(event["previous"]), float(value)
+        except (ValueError, TypeError):
+            return False
+        if self.rising_to == 0:
+            return previous <= 0 < current
+        return previous < self.rising_to <= current
 
 
-def matches_event(event: dict, spec: dict) -> bool:
-    return (
-        event["agent"] == spec["agent"] and event["source"] == spec["source"]
-        and (not spec.get("requires_value_change") or event["changed"])
-        and (not spec.get("values") or any(value_equal(event["value"], v) for v in spec["values"]))
-        and (not spec.get("value_prefixes") or event["value"].casefold().startswith(
-            tuple(prefix.casefold() for prefix in spec["value_prefixes"])
+@dataclass(frozen=True)
+class TaskWindow:
+    procedure: str = ""
+    task: str = ""
+    value: str = ""
+    before: float = 10
+    after: float = 1
+
+    def matches(self, state: dict) -> bool:
+        return all(goal_matches(expected, state[key]) for expected, key in (
+            (self.procedure, "procedure"), (self.task, "task_object"), (self.value, "value"),
         ))
+
+
+@dataclass(frozen=True)
+class CueRule:
+    channels: tuple[CueChannel, ...]
+    tasks: tuple[TaskWindow, ...] = ()
+    backup: tuple[TaskWindow, ...] = ()
+    search_scenario: bool = False
+    first_in_window: bool = False
+
+
+def channel(agent: str, *sources: str, **filters) -> CueChannel:
+    return CueChannel(agent, tuple(map(normalized, sources)), **filters)
+
+
+def configure_actions(parsed: list[dict]) -> tuple[dict[str, dict], dict[str, CueRule], dict[str, str]]:
+    aircraft, panel, shared = "Aircraft", "PanelListener", "Shared Interface"
+    preflight, takeoff, failure, fire = "BEFORE TAKEOFF", "TAKEOFF", "ENG FAILURE DURING TAKEOFF", "ENGINE FIRE"
+    gear = (
+        TaskWindow(takeoff, "LANDING GEAR", "UP", before=5, after=3),
+        TaskWindow(failure, "LANDING GEAR", "UP", before=10, after=3),
     )
+    listed = {
+        "acknowledge-master-warning": CueRule(
+            (channel("Remote_Control_Agent", "master_warning"),),
+            (TaskWindow(failure, "Alarm", "ANNOUNCE", before=30),), search_scenario=True,
+        ),
+        "pfd-trim-positive-slip": CueRule(
+            (channel("Pedestal", "yaw"),),
+            (TaskWindow(failure, "Rudder", "TRIM", before=35),),
+            (TaskWindow(failure, "Climb", "TO A SAFE ALTITUDE", before=0, after=25),),
+            first_in_window=True,
+        ),
+        "pitot-heat-take-action": CueRule((channel(panel, "PITOT_HEAT", "PITO_HEAT"),)),
+        "left-engine-anti-ice-take-action": CueRule(
+            (channel(panel, "PROP", "SURFACE"),),
+            (TaskWindow(preflight, "ENGINE ANTI-ICE Switches", "AS REQUIRED", before=20),),
+        ),
+        "pax-safety-take-action": CueRule((
+            channel(aircraft, "pax_safety", value="1"), channel(panel, "BEACON"),
+        )),
+        "anti-coll-light-take-action": CueRule((channel(panel, "STROBE"),)),
+        "landing-lights-take-action": CueRule((channel(panel, "LAND"),)),
+        "select-altitude-preset-as-cleared-take-action": CueRule(
+            (channel(aircraft, "alt_sel", value="50"),),
+            (TaskWindow("LINE-UP AND HOLD", "Select Altitude", "PRESET AS CLEARED", before=180, after=35),),
+        ),
+        "start-brake-release-task": CueRule(
+            (channel(aircraft, "parkBrake", transition=True),),
+            backup=(TaskWindow(takeoff, "Airspeed's alive", "ANNOUNCE", before=6, after=2),),
+        ),
+        "takeoff-landing-gear-up-action": CueRule((channel(aircraft, "controlGear", value="0"),), gear),
+        "start-rudder-trim-human-is-not-performer": CueRule((channel("RudderTrimAgent", "trim_status"),)),
+        "autopilot-is-not-spd-mode-human-performer": CueRule(
+            (channel(aircraft, "speed_mode", value="2"),),
+            (TaskWindow(failure, "Autopilot", "SET SPD MODE", before=30),),
+        ),
+        "autopilot-is-not-hdg-mode-human-performer": CueRule(
+            (channel(aircraft, "heading_mode", value="2"),),
+        ),
+        "autopilot-hdg-mode-off-course-of-current-runway-retrieved": CueRule(
+            (channel(aircraft, "heading_sel", not_value="0"),),
+            backup=(TaskWindow("LINE-UP AND HOLD", "Select Altitude", "PRESET AS CLEARED", before=310),),
+        ),
+        "autopilot-is-not-engaged-human-performer": CueRule(
+            (channel(aircraft, "flight_director", value="2"),),
+            (TaskWindow(failure, "Autopilot", "ENGAGE", before=45, after=15),),
+        ),
+        "flaps-handle-up-retract": CueRule(
+            (channel(panel, "FLAPS", value="0"),),
+            backup=(
+                TaskWindow(failure, "LANDING GEAR", "UP", before=35, after=35),
+                TaskWindow(takeoff, "LANDING GEAR", "UP", before=0, after=25),
+            ),
+        ),
+        "atc-contact-mayday-autonomy-performer-approve": CueRule(
+            (channel(shared, "task_approval"),), (TaskWindow(failure, "ATC", "CONTACT", before=0),),
+        ),
+        "throttle-affected-engine-idle-trust-tars-left": CueRule(
+            (channel(aircraft, "l_throttle", "r_throttle", transition=True),),
+            (TaskWindow(fire, "Throttle (affected engine)", "IDLE", before=90),),
+        ),
+        "start-fuel-boost-switch-off-task-tars-input-left": CueRule(
+            (channel(aircraft, "l_fuel_boost", "r_fuel_boost", "fuel_boost_l", "fuel_boost_r", transition=True),),
+        ),
+        "bottle-on-take-action": CueRule((channel(aircraft, "l_bottle_arm", "r_bottle_arm", transition=True),)),
+        "test-knob-off-take-action": CueRule(
+            (channel(aircraft, "test_knob", value="1", transition=True),),
+        ),
+        "test-knob-on-take-action": CueRule(
+            (channel(aircraft, "test_knob", value="0", transition=True),),
+            (TaskWindow(fire, "Test", "FIRE WARN", after=12),),
+        ),
+        "atc-contact-panpan-autonomy-performer-approve": CueRule(
+            (channel(shared, "task_approval"),),
+            (TaskWindow("DECLARE PANPAN", "ATC", "ANNOUNCE PANPAN AND REQUEST VECTOR", before=0),),
+        ),
+    }
+    counterparts = {
+        "pfd-trim-positive-slip": ("pfd-trim-negative-slip",),
+        "left-engine-anti-ice-take-action": (
+            "left-engine-anti-ice-take-action-from-atis",
+            "engine-right-anti-ice-take-action", "engine-right-anti-ice-take-action-from-atis",
+        ),
+        "throttle-affected-engine-idle-trust-tars-left": ("throttle-affected-engine-idle-trust-tars-right",),
+        "start-fuel-boost-switch-off-task-tars-input-left": ("start-fuel-boost-switch-off-task-tars-input-right",),
+    }
+    labels = {
+        "pfd-trim-positive-slip": "pfd-trim-positive/negative-slip",
+        "left-engine-anti-ice-take-action": "engine-anti-ice-take-action (left/right)",
+        "throttle-affected-engine-idle-trust-tars-left": "throttle-affected-engine-idle-trust-tars (left/right)",
+        "start-fuel-boost-switch-off-task-tars-input-left": "start-fuel-boost-switch-off (left/right)",
+    }
+    actions, rules, aliases = {}, {}, {}
+    by_production = defaultdict(list)
+    for action in parsed:
+        by_production[action["production"]].append(action)
+    for action in parsed:
+        production = action["production"]
+        rule = listed.get(production)
+        if production.startswith("throttles-to-detent-"):
+            target = float(action["parameters"][1])
+            rule = CueRule((channel(aircraft, "controlThrottle", rising_to=0 if target <= 0.1 else target),))
+        if rule is None:
+            continue
+        key = action["id"]
+        members = [
+            item for name in counterparts.get(production, ()) for item in by_production[name]
+        ]
+        actions[key] = action | {
+            "label": labels.get(production, production),
+            "productions": [production, *(item["production"] for item in members)],
+            "source_actions": [key, *(item["id"] for item in members)],
+        }
+        rules[key] = rule
+        aliases.update(dict.fromkeys(actions[key]["source_actions"], key))
+    return actions, rules, aliases
 
 
 def discover_scenarios(root: Path) -> dict[str, dict]:
@@ -181,14 +361,17 @@ def read_log(path: Path, _mtime_ns: int, cockpit_agents: frozenset[str]) -> tupl
                 state = {key: str(data.get(key) or "") for key in ("procedure", "task_object", "value")}
                 if not states or any(states[-1][key] != val for key, val in state.items()):
                     states.append({"time": time, **state})
-        elif agent in cockpit_agents:
+        elif normalized(agent) in cockpit_agents:
             key = agent, source
-            changed = key in previous and not value_equal(value, previous[key])
+            last = previous.get(key)
+            changed = last is not None and not value_equal(value, last)
             # Consecutive repeated values are telemetry samples, not new actions.
-            if key not in previous or changed or event_type == "5":
+            if last is None or changed or event_type == "5" or (
+                normalized(agent) == "sharedinterface" and normalized(source) == "taskapproval"
+            ):
                 events.append({
                     "time": time, "agent": agent, "source": source,
-                    "value": value, "changed": changed,
+                    "value": value, "previous": last,
                 })
             previous[key] = value
     return sorted(states, key=lambda r: r["time"]), sorted(events, key=lambda r: r["time"])
@@ -242,45 +425,52 @@ def browse_log(path: Path, query: dict[str, str], route: str) -> dict:
     return {"cue": None}
 
 
-def candidates(action: dict, rules: list[dict], states: list[dict], events: list[dict]) -> list[dict]:
-    """Propose logged controls in mapped task windows and label weaker task cues."""
-    result = {}
-    mapped = action_rules(action, rules)
-    channels = {(spec["agent"], spec["source"])
-                for rule in mapped for spec in rule.get("human_events", [])}
-    control_events = [e for e in events if (e["agent"], e["source"]) in channels]
-    times = [e["time"] for e in control_events]
+def candidates(action: dict, rule: CueRule, states: list[dict], events: list[dict]) -> list[dict]:
+    """Rank mapped events first and retain task onsets as separate jump targets."""
     goal = action["goal"]
-    use_task_hint = goal.get("task-object") and not goal["task-object"].startswith(("=", "?"))
+    tasks = rule.tasks or (TaskWindow(*(goal.get(key) or "" for key in ("procedure", "task-object", "task-value"))),)
+    windows = [[], []]
     for i, state in enumerate(states):
         start = state["time"]
         end = states[i + 1]["time"] if i + 1 < len(states) else start + 30
-        key = tuple(normalized(state[k]) for k in ("procedure", "task_object", "value"))
-        task_label = f'{state["procedure"]} / {state["task_object"]} / {state["value"]}'
-        goal_compatible = all(goal_matches(goal.get(lisp_key), state[log_key]) for lisp_key, log_key in (
-            ("procedure", "procedure"), ("task-object", "task_object"), ("task-value", "value"),
-        ))
-        if not goal_compatible:
+        onset = {
+            "time": start, "kind": "task onset",
+            "label": " / ".join(state[k] for k in ("procedure", "task_object", "value")), "context": "",
+        }
+        for priority, specs in enumerate((tasks, rule.backup)):
+            for spec in specs:
+                if spec.matches(state):
+                    windows[priority].append((spec, onset, end))
+    onsets = {onset["time"]: onset for _, onset, _ in (windows[0] or windows[1])}
+    result = []
+    for event in events:
+        channel_index = next((i for i, spec in enumerate(rule.channels) if spec.matches(event)), None)
+        if channel_index is None:
             continue
-        mapped_task = False
-        for rule in mapped:
-            if key != tuple(normalized(rule[k]) for k in ("procedure", "task_object", "task_value")):
-                continue
-            mapped_task = True
-            for spec in rule.get("human_events", []):
-                default_lookback = 10 if rule.get("kind", "").startswith("control") else 0
-                lookback = float(spec.get("anticipation_window_s", rule.get("anticipation_window_s", default_lookback)))
-                grace = float(spec.get("post_transition_grace_s", 0.25))
-                for event in control_events[bisect_left(times, start - lookback):bisect_left(times, end + grace)]:
-                    if matches_event(event, spec):
-                        label = f'{event["agent"]} / {event["source"]} = {event["value"]}'
-                        result[(event["time"], label)] = {
-                            "time": event["time"], "kind": "mapped control", "label": label,
-                            "context": f'{rule["id"]} · {task_label}',
-                        }
-        if mapped_task or use_task_hint:
-            result[(start, task_label)] = {"time": start, "kind": "task onset", "label": task_label, "context": ""}
-    return sorted(result.values(), key=lambda row: (row["kind"] != "mapped control", row["time"]))
+        time = event["time"]
+        matches = [
+            (priority, max(onset["time"] - time, time - end, 0), onset["time"], onset["label"])
+            for priority, group in enumerate(windows)
+            for spec, onset, end in group
+            if onset["time"] - spec.before <= time < end + spec.after
+        ]
+        if matches:
+            priority, distance, onset_time, context = min(matches)
+            if onsets and onset_time not in onsets:
+                nearest = min(onsets.values(), key=lambda onset: abs(onset["time"] - time))
+                onset_time, context = nearest["time"], nearest["label"]
+        elif rule.search_scenario:
+            priority, distance = len(windows), 0
+            nearest = min(onsets.values(), key=lambda onset: abs(onset["time"] - time), default=None)
+            onset_time, context = (nearest["time"], nearest["label"]) if nearest else (None, "")
+        else:
+            continue
+        result.append(((priority, channel_index, 0 if rule.first_in_window else distance, time), {
+            "time": time, "kind": "mapped control",
+            "label": f'{event["agent"]} / {event["source"]} = {event["value"] or "(empty value)"}',
+            "context": context, "task_onset": onset_time,
+        }))
+    return [event for _, event in sorted(result, key=lambda entry: entry[0])] + list(onsets.values())
 
 
 @lru_cache(maxsize=8)
@@ -304,13 +494,13 @@ def video_frames(path: Path, _mtime_ns: int) -> dict:
 
 class Project:
     def __init__(self, hitls: Path, lisp: Path, db: Path):
-        self.actions = {a["id"]: a for a in parse_actions(lisp)}
+        self.actions, self.cue_rules, self.action_aliases = configure_actions(load_actions(lisp))
         self.scenarios = discover_scenarios(hitls)
-        self.rules = json.loads((ROOT / "model_validation/action_latency_mapping.json").read_text())["rules"]
-        self.cockpit_agents = frozenset(
-            {"Aircraft", "PanelListener", "Shared Interface"}
-            | {event["agent"] for rule in self.rules for event in rule.get("human_events", [])}
-        )
+        latency_rules = json.loads((ROOT / "model_validation/action_latency_mapping.json").read_text())["rules"]
+        self.cockpit_agents = frozenset({
+            *(normalized(event["agent"]) for rule in latency_rules for event in rule.get("human_events", [])),
+            *(normalized(spec.agent) for rule in self.cue_rules.values() for spec in rule.channels),
+        })
         self.db = db
         db.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
@@ -349,16 +539,67 @@ class Project:
                 FROM manual_durations
                 ORDER BY entry_type DESC, scenario, start_frame, id
             """)
-            return [dict(row) for row in rows]
+            return self.merge_measurements([dict(row) for row in rows])
+
+    def merge_measurements(self, rows: list[dict]) -> list[dict]:
+        """Group saved sides without rewriting the underlying measurement IDs or data."""
+        videos = defaultdict(list)
+        for row in rows:
+            source = row["source_action"] = row["action"]
+            action = row["action"] = self.action_aliases.get(source, source)
+            row["counted_in_summary"] = action in self.actions
+            if row["entry_type"] == "video" and row["counted_in_summary"]:
+                videos[action].append(row)
+
+        for group in videos.values():
+            by_start = defaultdict(list)
+            for row in sorted(group, key=lambda row: row["id"]):
+                key = (row["scenario"], row["start_frame"])
+                if any(
+                    other["source_action"] != row["source_action"]
+                    and abs(other["end_frame"] - row["end_frame"]) <= 1
+                    for other in by_start[key]
+                ):
+                    row["counted_in_summary"] = False
+                else:
+                    by_start[key].append(row)
+
+        # Legacy opposite-side manual entries were used to mirror video durations.
+        # Pair each close match once and keep both records available for editing.
+        pairs = set()
+        for row in rows:
+            if row["entry_type"] != "manual" or row["action"] == row["source_action"]:
+                continue
+            possible = [
+                other for other in videos[row["action"]]
+                if other["counted_in_summary"] and other["source_action"] != row["source_action"]
+                and other["id"] not in pairs and abs(other["duration_s"] - row["duration_s"]) <= 0.01
+            ]
+            if possible:
+                best = min(possible, key=lambda other: abs(other["duration_s"] - row["duration_s"]))
+                pairs.add(best["id"])
+                row["counted_in_summary"] = False
+        return rows
 
     def summary(self, rows: list[dict]) -> list[dict]:
         grouped = defaultdict(list)
         for row in rows:
-            grouped[row["action"]].append(row["duration_s"])
+            if row["counted_in_summary"]:
+                grouped[row["action"]].append(row["duration_s"])
         return [action | {
             "n": len(values), "mean_s": statistics.mean(values) if values else None,
             "sd_s": statistics.stdev(values) if len(values) > 1 else None,
         } for key, action in self.actions.items() for values in [grouped[key]]]
+
+    def stored_action(self, connection: sqlite3.Connection, table: str, row_id: int, action: str) -> str:
+        if table == "measurements":
+            query = "SELECT action FROM measurements WHERE id=?"
+        else:
+            query = "SELECT action FROM manual_durations WHERE id=?"
+        row = connection.execute(query, (row_id,)).fetchone()
+        if row is None or self.action_aliases.get(row["action"], row["action"]) != action:
+            raise ValueError("This measurement no longer exists for the selected action.")
+        return row["action"]
 
     def save(self, data: dict) -> int:
         if not isinstance(data, dict):
@@ -387,10 +628,11 @@ class Project:
                     (action,scenario,start_frame,end_frame,start_s,end_s,anchor_csv_s,anchor_label,offset_s,note,video_name)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?)""", fields)
                 return cursor.lastrowid
+            stored = self.stored_action(connection, "measurements", data["id"], action)
             cursor = connection.execute(
                 """UPDATE measurements SET action=?,scenario=?,start_frame=?,end_frame=?,
                 start_s=?,end_s=?,anchor_csv_s=?,anchor_label=?,offset_s=?,note=?,video_name=?
-                WHERE id=? AND action=? AND scenario=?""", (*fields, data["id"], action, scenario))
+                WHERE id=? AND action=? AND scenario=?""", (stored, *fields[1:], data["id"], stored, scenario))
             if cursor.rowcount != 1:
                 raise ValueError("This measurement no longer exists for the selected action and scenario.")
             return data["id"]
@@ -409,9 +651,10 @@ class Project:
                     (action, duration, note),
                 )
                 return cursor.lastrowid
+            stored = self.stored_action(connection, "manual_durations", data["id"], action)
             cursor = connection.execute(
                 "UPDATE manual_durations SET duration_s=?, note=? WHERE id=? AND action=?",
-                (duration, note, data["id"], action),
+                (duration, note, data["id"], stored),
             )
             if cursor.rowcount != 1:
                 raise ValueError("This manual duration no longer exists for the selected action.")
@@ -420,14 +663,13 @@ class Project:
     def delete_measurement(self, data: dict) -> int:
         if not isinstance(data, dict) or type(data.get("id")) is not int:
             raise ValueError("Expected a saved measurement ID.")
-        statement = {
-            "video": "DELETE FROM measurements WHERE id=? AND action=?",
-            "manual": "DELETE FROM manual_durations WHERE id=? AND action=?",
-        }.get(data.get("entry_type"))
-        if statement is None:
+        tables = {"video": "measurements", "manual": "manual_durations"}
+        table = tables.get(data.get("entry_type"))
+        if table is None:
             raise ValueError("Unknown measurement type.")
         with self.connect() as connection:
-            cursor = connection.execute(statement, (data["id"], data["action"]))
+            stored = self.stored_action(connection, table, data["id"], data["action"])
+            cursor = connection.execute(f"DELETE FROM {table} WHERE id=? AND action=?", (data["id"], stored))
             if cursor.rowcount != 1:
                 raise ValueError("This measurement no longer exists for the selected action.")
         return data["id"]
@@ -510,7 +752,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if url.path == "/api/summary.csv":
                 rows = [{
-                    "action": row["id"], "production": row["production"], "lisp_line": row["line"],
+                    "action": row["id"], "production": row["production"],
+                    "source_productions": " | ".join(row["productions"]),
+                    "lisp_status": row["lisp_status"], "lisp_line": row["line"],
+                    "model_production": row.get("model_production"),
                     "command": row["name"], **{f"para_{i}": p for i, p in enumerate(row["parameters"], 1)},
                     **{f"model_{key}_s": value for key, value in row["durations"].items()},
                     "n": row["n"], "mean_s": row["mean_s"], "sd_s": row["sd_s"],
@@ -533,6 +778,8 @@ class Handler(BaseHTTPRequestHandler):
                 action = project.actions[query["action"]]
                 log = item["csv"]
                 states, events = read_log(log, log.stat().st_mtime_ns, project.cockpit_agents) if log else ([], [])
+                cues = candidates(action, project.cue_rules[action["id"]], states, events)
+                onsets = [cue for cue in cues if cue["kind"] == "task onset"]
                 if search := query.get("search", "").casefold().split():
                     hits = []
                     for rows, kind, fields in (
@@ -544,10 +791,9 @@ class Handler(BaseHTTPRequestHandler):
                             if all(word in label.casefold() for word in search):
                                 hits.append({"time": row["time"], "kind": kind, "label": label, "context": ""})
                     hits.sort(key=lambda row: row["time"])
-                    self.json({"cues": hits[:200], "total": len(hits)})
+                    self.json({"cues": hits[:200], "total": len(hits), "task_onsets": onsets})
                 else:
-                    cues = candidates(action, project.rules, states, events)
-                    self.json({"cues": cues, "total": len(cues)})
+                    self.json({"cues": cues, "total": len(cues), "task_onsets": onsets})
             elif item["video"] is None:
                 self.send_error(HTTPStatus.NOT_FOUND, "No cockpit video for this scenario.")
             elif url.path == "/api/video":

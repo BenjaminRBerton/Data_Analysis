@@ -254,6 +254,10 @@
       "model_events": [
         {"agent": "Cognitive_Model", "source": "task_approve", "values": ["true"]},
         {
+          "agent": "Cognitive_Model", "source": "autopilot", "values": [""],
+          "human_role": "performer", "post_transition_grace_s": 0.55
+        },
+        {
           "agent": "Aircraft", "source": "flight_director", "values": ["2"],
           "requires_value_change": true, "human_role": "performer", "anticipation_window_s": 10
         }
@@ -355,8 +359,8 @@
         {"agent": "Remote_Control_Agent", "source": "r_bottle", "values": ["true"]}
       ],
       "model_events": [
-        {"agent": "Cognitive_Model", "source": "l_bottle"},
-        {"agent": "Cognitive_Model", "source": "r_bottle"}
+        {"agent": "Cognitive_Model", "source": "l_bottle", "anticipation_window_s": 5.0},
+        {"agent": "Cognitive_Model", "source": "r_bottle", "anticipation_window_s": 5.0}
       ]
     },
     {

@@ -121,17 +121,18 @@ def _event_matches(row: dict, specification: dict) -> bool:
 
 
 def _first_action(
-    rows: list[dict], end_s: float, event_starts: list[tuple[dict, float]],
+    rows: list[dict], event_windows: list[tuple[dict, float, float]],
 ) -> tuple[dict | None, int]:
-    if not event_starts:
+    if not event_windows:
         return None, 0
-    start_s = min(start for _, start in event_starts)
+    start_s = min(start for _, start, _ in event_windows)
+    end_s = max(end for _, _, end in event_windows)
     candidates = [
         row for row in rows
         if start_s <= row["timestamp"] < end_s
         and any(
-            start <= row["timestamp"] and _event_matches(row, specification)
-            for specification, start in event_starts
+            start <= row["timestamp"] < end and _event_matches(row, specification)
+            for specification, start, end in event_windows
         )
     ]
     return (min(candidates, key=lambda row: row["timestamp"]), len(candidates)) if candidates else (None, 0)
@@ -233,8 +234,15 @@ def _scenario_observations(
                 anticipation_s = CONTROL_ANTICIPATION_S
             else:
                 anticipation_s = 0.0
-            event_starts = [
-                (spec, state["timestamp"] - float(spec.get("anticipation_window_s", anticipation_s)))
+            completion_end = state["timestamp"] + float(rule.get("completion_window_s", 0.0))
+            event_windows = [
+                (
+                    spec,
+                    state["timestamp"] - float(spec.get("anticipation_window_s", anticipation_s)),
+                    max(completion_end, nominal_end_s + float(spec.get(
+                        "post_transition_grace_s", POST_TRANSITION_GRACE_S,
+                    ))),
+                )
                 for spec in rule.get(event_field, [])
                 if all(
                     field not in spec or _norm(spec[field]) == _norm(state.get(field))
@@ -242,14 +250,14 @@ def _scenario_observations(
                 )
             ]
             matching_start_s = min(
-                (start for _, start in event_starts),
+                (start for _, start, _ in event_windows),
                 default=state["timestamp"] - anticipation_s,
             )
             matching_end_s = max(
-                nominal_end_s + POST_TRANSITION_GRACE_S,
-                state["timestamp"] + float(rule.get("completion_window_s", 0.0)),
+                (end for _, _, end in event_windows),
+                default=max(nominal_end_s + POST_TRANSITION_GRACE_S, completion_end),
             )
-            action, candidate_count = _first_action(rows, matching_end_s, event_starts)
+            action, candidate_count = _first_action(rows, event_windows)
             observations.append({
                 **common,
                 "matching_window_start_s": matching_start_s,
@@ -416,6 +424,8 @@ def _format_event_specification(event: dict) -> str:
         value_text += f" ({', '.join(restrictions)})"
     if "anticipation_window_s" in event:
         value_text += f" (anticipation: {event['anticipation_window_s']:g}s)"
+    if "post_transition_grace_s" in event:
+        value_text += f" (post-transition grace: {event['post_transition_grace_s']:g}s)"
     return f"{event.get('agent', '')} / {event.get('source', '')} = {value_text}"
 
 

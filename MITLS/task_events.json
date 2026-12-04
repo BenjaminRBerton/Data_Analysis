@@ -1,276 +1,266 @@
 [
   {
-    "timestamp": 5.450000047683716,
+    "timestamp": 9.295000076293945,
     "task_object": "Takeoff clearance",
     "value": "CONFIRM"
   },
   {
-    "timestamp": 5.509999990463257,
+    "timestamp": 41.64100003242493,
     "task_object": "FLAPS",
     "value": "SET FOR TAKEOFF"
   },
   {
-    "timestamp": 6.584000110626221,
+    "timestamp": 47.33899998664856,
     "task_object": "Pitot-Static Switch",
     "value": "PITOT-STATIC"
   },
   {
-    "timestamp": 21.526000022888184,
+    "timestamp": 52.97000002861023,
     "task_object": "ENGINE ANTI-ICE Switches",
     "value": "AS REQUIRED"
   },
   {
-    "timestamp": 40.53400015830994,
+    "timestamp": 60.18400001525879,
     "task_object": "WINDSHIELD ANTI-ICE Switches",
     "value": "AS REQUIRED"
   },
   {
-    "timestamp": 41.79400014877319,
+    "timestamp": 66.89299988746643,
     "task_object": "PAX SAFETY Switch",
     "value": "PAX SAFETY"
   },
   {
-    "timestamp": 49.62600016593933,
+    "timestamp": 73.05299997329712,
     "task_object": "LANDING Light Switch",
     "value": "AS DESIRED"
   },
   {
-    "timestamp": 50.503000020980835,
+    "timestamp": 81.80200004577637,
     "task_object": "ANTI-COLL Light Switch",
     "value": "ON"
   },
   {
-    "timestamp": 54.098000049591064,
+    "timestamp": 88.52999997138977,
     "task_object": "EICAS",
     "value": "CHECKED"
   },
   {
-    "timestamp": 61.46600008010864,
+    "timestamp": 93.61699986457825,
     "task_object": "Winds",
     "value": "CHECK"
   },
   {
-    "timestamp": 61.52999997138977,
+    "timestamp": 109.65199995040894,
     "task_object": "Select Altitude",
     "value": "PRESET AS CLEARED"
   },
   {
-    "timestamp": 61.59000015258789,
+    "timestamp": 121.65700006484985,
     "task_object": "CAS",
     "value": "CHECK CLEAR"
   },
   {
-    "timestamp": 68.35600018501282,
+    "timestamp": 126.69599986076355,
     "task_object": "THROTTLES",
     "value": "TO Detent"
   },
   {
-    "timestamp": 82.70500016212463,
+    "timestamp": 143.59999990463257,
     "task_object": "FADEC bug",
     "value": "CHECK TO"
   },
   {
-    "timestamp": 86.80200004577637,
+    "timestamp": 148.69700002670288,
     "task_object": "Engine spool",
     "value": "CHECK EVEN"
   },
   {
-    "timestamp": 86.88800001144409,
+    "timestamp": 148.760999917984,
     "task_object": "\"Airspeed's alive\"",
     "value": "ANNOUNCE"
   },
   {
-    "timestamp": 94.49100017547607,
+    "timestamp": 152.57699990272522,
     "task_object": "\"70 kts\"",
     "value": "ANNOUNCE"
   },
   {
-    "timestamp": 98.1230001449585,
+    "timestamp": 156.07299995422363,
     "task_object": "\"V1\"",
     "value": "ANNOUNCE"
   },
   {
-    "timestamp": 100.375,
+    "timestamp": 158.50799989700317,
     "task_object": "\"Rotate\"",
     "value": "ANNOUNCE"
   },
   {
-    "timestamp": 100.43400001525879,
+    "timestamp": 158.57399988174438,
     "task_object": "Pitch",
     "value": "MAINTAIN 10\u00b0"
   },
   {
-    "timestamp": 104.04800009727478,
+    "timestamp": 160.13700008392334,
     "task_object": "Climb rate",
     "value": "CHECK POSITIVE"
   },
   {
-    "timestamp": 105.10500001907349,
-    "task_object": "Climb",
-    "value": "TO A SAFE ALTITUDE"
-  },
-  {
-    "timestamp": 105.1690001487732,
-    "task_object": "Flight Director",
-    "value": "SET TO MODE"
-  },
-  {
-    "timestamp": 105.28999996185303,
-    "task_object": "Pitch",
-    "value": "MAINTAIN 10\u00b0"
-  },
-  {
-    "timestamp": 105.35000014305115,
+    "timestamp": 161.58500003814697,
     "task_object": "LANDING GEAR",
     "value": "UP"
   },
   {
-    "timestamp": 111.2810001373291,
+    "timestamp": 162.95600008964539,
+    "task_object": "Climb",
+    "value": "TO A SAFE ALTITUDE"
+  },
+  {
+    "timestamp": 167.04299998283386,
+    "task_object": "Flight Director",
+    "value": "SET TO MODE"
+  },
+  {
+    "timestamp": 167.09800004959106,
+    "task_object": "Pitch",
+    "value": "MAINTAIN 10\u00b0"
+  },
+  {
+    "timestamp": 167.16299986839294,
+    "task_object": "LANDING GEAR",
+    "value": "UP"
+  },
+  {
+    "timestamp": 167.28399991989136,
     "task_object": "Airspeed",
     "value": "CHECK V2"
   },
   {
-    "timestamp": 123.07599997520447,
+    "timestamp": 167.34999990463257,
     "task_object": "Rudder",
     "value": "TRIM"
   },
   {
-    "timestamp": 129.89100003242493,
+    "timestamp": 186.9909999370575,
     "task_object": "Autopilot",
     "value": "SET SPD MODE"
   },
   {
-    "timestamp": 130.01200008392334,
+    "timestamp": 193.98499989509583,
     "task_object": "Autopilot",
     "value": "SET HDG MODE"
   },
   {
-    "timestamp": 130.0770001411438,
+    "timestamp": 210.3970000743866,
     "task_object": "Autopilot",
     "value": "ENGAGE"
   },
   {
-    "timestamp": 135.8550000190735,
+    "timestamp": 216.12999987602234,
     "task_object": "Alarm",
     "value": "ANNOUNCE"
   },
   {
-    "timestamp": 144.9079999923706,
+    "timestamp": 226.0039999485016,
     "task_object": "Check",
     "value": "SAFE ALTITUDE REACHED"
   },
   {
-    "timestamp": 159.25800013542175,
+    "timestamp": 226.07200002670288,
     "task_object": "Throttle (affected engine)",
     "value": "IDLE"
   },
   {
-    "timestamp": 165.78900003433228,
+    "timestamp": 237.23099994659424,
     "task_object": "Chrono",
     "value": "START"
   },
   {
-    "timestamp": 180.8840000629425,
+    "timestamp": 254.6840000152588,
     "task_object": "Engine FIRE LIGHT",
     "value": "CHECK ON AFTER 15s"
   },
   {
-    "timestamp": 180.94500017166138,
+    "timestamp": 254.7539999485016,
     "task_object": "Illuminated ENGINE FIRE Switch",
     "value": "LIFT COVER AND PUSH"
   },
   {
-    "timestamp": 187.14400005340576,
+    "timestamp": 261.981999874115,
     "task_object": "Altitude",
     "value": "CHECK 1500ft AGL"
   },
   {
-    "timestamp": 187.21600008010864,
+    "timestamp": 268.1970000267029,
     "task_object": "Airspeed",
     "value": "CHECK V2+10"
   },
   {
-    "timestamp": 187.27100014686584,
+    "timestamp": 274.87199997901917,
     "task_object": "Obstacles",
     "value": "CHECK Clear"
   },
   {
-    "timestamp": 191.84599995613098,
+    "timestamp": 279.97900009155273,
     "task_object": "FLAP Handle",
     "value": "UP"
   },
   {
-    "timestamp": 193.9340000152588,
+    "timestamp": 285.164999961853,
     "task_object": "ATC",
     "value": "CONTACT"
   },
   {
-    "timestamp": 198.1930000782013,
+    "timestamp": 295.95099997520447,
     "task_object": "Checklist",
     "value": "ORDER START"
   },
   {
-    "timestamp": 198.25800013542175,
+    "timestamp": 326.69199991226196,
     "task_object": "Immediate Action Item",
     "value": "CHECK DONE"
   },
   {
-    "timestamp": 209.32400012016296,
+    "timestamp": 335.6099998950958,
     "task_object": "FUEL BOOST Switch (affected side)",
     "value": "OFF"
   },
   {
-    "timestamp": 211.21600008010864,
+    "timestamp": 342.79299998283386,
     "task_object": "Engine FIRE LIGHT",
     "value": "CHECK ON AFTER 30s"
   },
   {
-    "timestamp": 211.2630000114441,
+    "timestamp": 342.8529999256134,
     "task_object": "Illuminated BOTTLE ARMED Switch",
     "value": "PUSH"
   },
   {
-    "timestamp": 214.6380000114441,
+    "timestamp": 346.4760000705719,
     "task_object": "Test",
     "value": "FIRE WARN"
   },
   {
-    "timestamp": 219.18700003623962,
+    "timestamp": 354.20300006866455,
     "task_object": "Engine fire lights",
     "value": "Check both illuminate"
   },
   {
-    "timestamp": 223.87900018692017,
+    "timestamp": 362.0699999332428,
     "task_object": "Next Checklist",
     "value": "ENGINE FAILURE/PRECAUTIONARY SHUTDOWN"
   },
   {
-    "timestamp": 223.93600010871887,
+    "timestamp": 368.62400007247925,
     "task_object": "ATC",
     "value": "ANNOUNCE PANPAN AND REQUEST VECTOR"
   },
   {
-    "timestamp": 226.74699997901917,
-    "task_object": "ATC",
-    "value": "READBACK"
-  },
-  {
-    "timestamp": 283.0440001487732,
-    "task_object": "Heading",
-    "value": "SET ACCORDINGLY"
-  },
-  {
-    "timestamp": 284.8129999637604,
-    "task_object": "Altitude",
-    "value": "SET ACCORDINGLY"
-  },
-  {
-    "timestamp": 285.0440001487732,
+    "timestamp": 380.6159999370575,
     "task_object": "Checklist",
     "value": "ORDER START"
   },
   {
-    "timestamp": 285.0590000152588,
+    "timestamp": 385.79699993133545,
     "task_object": "LANDING GEAR Handle",
     "value": "UP"
   }
