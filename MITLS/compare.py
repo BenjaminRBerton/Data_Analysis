@@ -7,11 +7,17 @@ import json
 import re
 import sys
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy import stats
+
+if __package__:
+    from .comparison_tasks import comparison_task_indices
+else:
+    from comparison_tasks import comparison_task_indices
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -97,7 +103,10 @@ def apply_shared_jae_baseline(selected, rows):
                 row.pop('JAE_Data_CI', None)
             return False
         with path.open(encoding='utf-8') as stream:
-            task_rows.extend(csv.DictReader(stream))
+            for _, repetition in groupby(csv.DictReader(stream), key=lambda row: row['Source_Run']):
+                tasks = list(repetition)
+                task_keys = [(task['Task_Object'], task.get('Task_Value')) for task in tasks]
+                task_rows.extend(tasks[index] for index in comparison_task_indices(task_keys))
 
     baseline = {}
     for task in task_rows:

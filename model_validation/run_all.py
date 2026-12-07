@@ -11,10 +11,16 @@ Usage:
         --hitls-condition CONDITION [--n-reps N] [--no-exclude-outliers]
         [--hitls-eye-participant P14] [--exclude-hitls-eye-participant P04]
     python model_validation/run_all.py --latest-mitls-run --hitls-condition CONDITION
+    python model_validation/run_all.py --three-condition [--n-reps 20]
+    python model_validation/run_all.py --tarc-validation
+    python model_validation/run_all.py --four-condition [--n-reps 20]
 
 With no condition arguments, an interactive selector lists the MITLS
 latest completed run, same-condition aggregates, and HITLS condition/runway scopes.
 Use --legacy-three-condition to run the original C1/C2/C3 suite.
+Use --three-condition for the current MITLS vs HITLS validation across TARS,
+TARP-F, and TARP-S. It uses the last recorded HITLS task onset for scenario
+duration when gear-up is absent and requires gear-up for granular comparisons.
 
 Single-condition mode validates timing, human/model action latency, workload,
 eye movement/AoI, and crosscheck behaviour and writes a timestamped folder under
@@ -360,6 +366,19 @@ def cli() -> int:
     parser = argparse.ArgumentParser(description="Run all MITLS model validation modules.")
     model_selector = parser.add_mutually_exclusive_group()
     model_selector.add_argument(
+        "--three-condition", action="store_true",
+        help="Compare the latest MBDT-TARS, MBDT-TARP-F and MBDT-TARP-S aggregates "
+             "with the matching HITLS conditions (default: 20 MITLS runs each)",
+    )
+    model_selector.add_argument(
+        "--tarc-validation", action="store_true", help="Verify allocations and analyze individual and pooled TARC pairs",
+    )
+    model_selector.add_argument(
+        "--four-condition", action="store_true", help="Compare TARS, TARP-F, TARP-S and verified pilot-custom TARC",
+    )
+    parser.add_argument("--baseline-run", type=Path, help="Reuse this three-condition run with --four-condition")
+    parser.add_argument("--tarc-run", type=Path, help="Reuse this verified TARC run with --four-condition")
+    model_selector.add_argument(
         "--model-condition", "--mitls-condition", dest="model_condition",
         help="MITLS aggregate condition name (an unambiguous prefix is accepted)",
     )
@@ -381,12 +400,14 @@ def cli() -> int:
     )
     parser.add_argument(
         "--n-reps", type=int, default=None,
-        help="Maximum MITLS repetitions to use (default: every run in the aggregate)",
+        help="Maximum MITLS repetitions for a single condition, or exact count "
+             "for --three-condition (default: 20 in the three-condition suite)",
     )
     parser.add_argument(
-        "--exclude-outliers", action=argparse.BooleanOptionalAction, default=True,
+        "--exclude-outliers", action=argparse.BooleanOptionalAction, default=None,
         help="Apply Tukey 1.5×IQR to task timing, action latency, and AoI gaze time "
-             "(default: enabled)",
+             "(default: on for single-condition plots, off for three-condition detail plots; "
+             "the suite always reports both primary and sensitivity estimates)",
     )
     parser.add_argument(
         "--list-conditions", action="store_true",
@@ -400,6 +421,46 @@ def cli() -> int:
 
     if args.n_reps is not None and args.n_reps < 1:
         parser.error("--n-reps must be at least 1")
+    if (args.baseline_run or args.tarc_run) and not args.four_condition:
+        parser.error("--baseline-run and --tarc-run require --four-condition")
+    if args.tarc_validation or args.four_condition:
+        if (args.hitls_condition or args.hitls_eye_participant or args.exclude_hitls_eye_participant
+                or args.legacy_three_condition or args.list_conditions):
+            parser.error("TARC suites select pilots from verified allocation and recording pairs")
+        if args.tarc_validation and args.n_reps is not None:
+            parser.error("--n-reps sets the fixed-condition sample in --four-condition")
+        from model_validation.tarc_validation import run_four_condition_validation, run_tarc_validation
+
+        try:
+            if args.four_condition:
+                output = run_four_condition_validation(
+                    args.n_reps or 20, exclude_outliers=bool(args.exclude_outliers),
+                    baseline_run=args.baseline_run, tarc_run=args.tarc_run,
+                )
+            else:
+                output = run_tarc_validation(exclude_outliers=bool(args.exclude_outliers))
+        except (FileNotFoundError, ValueError, KeyError) as exc:
+            print(f"\n[ERROR] TARC validation: {exc}", file=sys.stderr)
+            return 2
+        print(f"\nValidation complete. Output: {output}")
+        return 0
+    if args.three_condition:
+        if (args.hitls_condition or args.hitls_eye_participant is not None
+            or args.exclude_hitls_eye_participant or args.legacy_three_condition or args.list_conditions):
+            parser.error("--three-condition uses all three matching conditions and all available participants")
+        from model_validation.three_condition_validation import run_three_condition_validation
+
+        try:
+            output = run_three_condition_validation(
+                n_reps=args.n_reps or 20, exclude_outliers=bool(args.exclude_outliers),
+            )
+        except (FileNotFoundError, ValueError, KeyError) as exc:
+            print(f"\n[ERROR] Three-condition validation: {exc}", file=sys.stderr)
+            return 2
+        print(f"\nThree-condition validation complete. Output: {output}")
+        return 0
+
+    exclude_outliers = args.exclude_outliers if args.exclude_outliers is not None else True
     if args.legacy_three_condition and (
         args.model_condition or args.hitls_condition or args.hitls_eye_participant is not None
         or args.exclude_hitls_eye_participant or args.latest_mitls_run
@@ -455,13 +516,13 @@ def cli() -> int:
     repetitions = 1 if use_latest else (args.n_reps or "all aggregate runs")
     print(f"  Repetitions: {repetitions}")
     print(f"  Task timing, action latency, and AoI gaze time outlier filtering: "
-          f"{'on' if args.exclude_outliers else 'off'}")
+          f"{'on' if exclude_outliers else 'off'}")
     try:
         output = run_condition_validation(
             model_condition=model_condition,
             hitls_condition=hitls_condition,
             n_reps=args.n_reps,
-            exclude_outliers=args.exclude_outliers,
+            exclude_outliers=exclude_outliers,
             hitls_eye_participant=args.hitls_eye_participant,
             exclude_hitls_eye_participants=args.exclude_hitls_eye_participant,
             model_run=latest_run if use_latest else None,

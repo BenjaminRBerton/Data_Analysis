@@ -26,6 +26,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from MITLS.comparison_tasks import comparison_task_indices
+
 def parse_csv_file(filepath):
     """Parse the CSV file and extract TARS Agent current_state events"""
     events = []
@@ -287,7 +289,9 @@ def extract_run_data(csv_filepath, run_name):
     
     # Calculate FSM task durations
     task_durations = []
-    for i, task in enumerate(tasks):
+    task_keys = [(task['task_object'], task['value']) for task in tasks]
+    for i in comparison_task_indices(task_keys):
+        task = tasks[i]
         if i < len(tasks) - 1:
             next_timestamp = tasks[i + 1]['timestamp']
         else:
@@ -662,25 +666,11 @@ def inspect_run_folder(run_folder):
 
 def select_comparable_runs(inspections, condition_name=None):
     """Select the largest same-scenario/allocation cohort and remove duplicates."""
-    valid = [
-        item for item in inspections
-        if item['valid']
-        and (condition_name is None or item['condition_name'] == condition_name)
-    ]
-    if not valid:
-        return []
-
-    # A short/partial execution forms a different signature and will not win
-    # over the repeated complete scenario. Ties prefer the longer scenario.
-    signature_counts = Counter(item['allocation_signature'] for item in valid)
-    dominant_signature = max(
-        signature_counts,
-        key=lambda signature: (signature_counts[signature], len(signature)),
-    )
-
+    engine_failure_start = ('ENG FAILURE DURING TAKEOFF', 'Climb', 'TO A SAFE ALTITUDE')
     seen_hashes = {}
-    selected = []
+    eligible = []
     for item in inspections:
+        item['selected'] = False
         if not item['valid']:
             item['selection_reason'] = item['reason']
         elif condition_name is not None and item['condition_name'] != condition_name:
@@ -688,10 +678,13 @@ def select_comparable_runs(inspections, condition_name=None):
             item['selection_reason'] = (
                 f'excluded: recorded condition is {recorded}, expected {condition_name}'
             )
-        elif item['allocation_signature'] != dominant_signature:
+        elif (
+            item['condition_name'] == 'MBDT-TARP-S'
+            and engine_failure_start not in item['task_signature']
+        ):
             item['selection_reason'] = (
-                'excluded: task sequence and/or task allocation differs from '
-                'the dominant complete scenario'
+                'excluded: MBDT-TARP-S requires the engine-failure checklist '
+                '(ENG FAILURE DURING TAKEOFF)'
             )
         elif item['file_hash'] in seen_hashes:
             item['selection_reason'] = (
@@ -699,10 +692,32 @@ def select_comparable_runs(inspections, condition_name=None):
                 f"{seen_hashes[item['file_hash']]}"
             )
         else:
+            seen_hashes[item['file_hash']] = item['name']
+            allocation = item['allocation_signature']
+            task_keys = [(task, value) for _, task, value, _, _ in allocation]
+            required = tuple(allocation[index] for index in comparison_task_indices(task_keys))
+            eligible.append((item, required))
+
+    # Count unique recordings when finding the most common task allocation.
+    # Ties prefer the longer task sequence.
+    signature_counts = Counter(required for _, required in eligible)
+    dominant_signature = max(
+        signature_counts,
+        key=lambda signature: (signature_counts[signature], len(signature)),
+        default=None,
+    )
+
+    selected = []
+    for item, required in eligible:
+        if required == dominant_signature:
             item['selected'] = True
             item['selection_reason'] = 'included: comparable and unique'
             selected.append(item)
-            seen_hashes[item['file_hash']] = item['name']
+        else:
+            item['selection_reason'] = (
+                'excluded: task sequence and/or task allocation differs from '
+                'the dominant complete scenario'
+            )
     return selected
 
 
@@ -737,6 +752,11 @@ def write_validation_report(
         report.write(f'Condition: {run_label if run_label is not None else "all"}\n')
         report.write(f'Folders inspected: {len(inspections)}\n')
         report.write(f'Comparable unique runs selected: {len(selected)}\n\n')
+        report.write('Optional task ignored in comparison: Climb rate | CHECK POSITIVE\n')
+        report.write(
+            'Normal LANDING GEAR | UP is optional immediately before '
+            'the engine-failure checklist starts.\n\n'
+        )
 
         report.write('OUTPUT HOUSEKEEPING\n')
         report.write('-' * 80 + '\n')
@@ -826,8 +846,9 @@ def load_task_summary_csv(run_folder):
     try:
         df = pd.read_csv(task_summary_file)
         tasks = []
-        
-        for _, row in df.iterrows():
+
+        task_keys = list(df[['Task_Object', 'Task_Value']].itertuples(index=False, name=None))
+        for _, row in df.iloc[comparison_task_indices(task_keys)].iterrows():
             tasks.append({
                 'task_object': row['Task_Object'],
                 'task_value': row['Task_Value'],

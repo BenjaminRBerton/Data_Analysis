@@ -1,5 +1,11 @@
 # Model Validation Plan — HITLS vs MITLS
 
+For the current TARS, TARP-F, and TARP-S aggregates, run
+`python model_validation/run_all.py --three-condition`. The
+[three-condition methods](three_condition_methods.md) document the default
+20-replication selection, eligibility, agreement metrics, and statistical tests.
+The plan below documents the original validation design.
+
 ## Implementation Progress
 
 | Step | Module | Status |

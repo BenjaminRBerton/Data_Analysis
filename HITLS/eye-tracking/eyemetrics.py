@@ -160,7 +160,7 @@ def _sig_stars(p):
 #  Data extraction
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def parse_eyemetrics(filepath):
+def parse_eyemetrics(filepath, *, quality_threshold=None):
     """
     Extract per-frame eye metrics from a scenario ingescape CSV.
 
@@ -175,10 +175,12 @@ def parse_eyemetrics(filepath):
     Returns a dict:
       ts           : float array – timestamps (s, relative to first frame)
       pupil_mm     : float array – filtered pupil diameter in mm
-                                   (NaN where quality < QUALITY_THRESHOLD)
+                                   (NaN below quality_threshold, default QUALITY_THRESHOLD)
       quality      : float array – filtered_pupil_diameter_quality (0–1)
       blink_id     : int array   – 0 = not blinking, non-zero = blink event ID
+      blink_observed : bool array – frame contains a valid blink-state signal
       fixation_id  : int array   – 0 = not fixating, non-zero = fixation ID
+      fixation_observed : bool array – frame contains a valid fixation-state signal
       saccade_id   : int array   – 0 = not saccading, non-zero = saccade ID
       duration_s   : float       – scenario duration in seconds
       n_frames     : int         – number of frames with a frame_number signal
@@ -257,13 +259,18 @@ def parse_eyemetrics(filepath):
     ts          = np.array([f['ts'] - t0              for f in sorted_frames])
     pupil_raw   = np.array([f.get(SIG_PUPIL,    np.nan) for f in sorted_frames])
     quality     = np.array([f.get(SIG_QUALITY,  np.nan) for f in sorted_frames])
-    blink_id    = np.array([int(f.get(SIG_BLINK,    0)) for f in sorted_frames])
-    fixation_id = np.array([int(f.get(SIG_FIXATION, 0)) for f in sorted_frames])
+    blink_raw   = np.array([f.get(SIG_BLINK,   np.nan) for f in sorted_frames])
+    blink_observed = np.isfinite(blink_raw) & (blink_raw >= 0)
+    blink_id    = np.where(blink_observed, blink_raw, 0).astype(int)
+    fixation_raw = np.array([f.get(SIG_FIXATION, np.nan) for f in sorted_frames])
+    fixation_observed = np.isfinite(fixation_raw) & (fixation_raw >= 0)
+    fixation_id = np.where(fixation_observed, fixation_raw, 0).astype(int)
     saccade_id  = np.array([int(f.get(SIG_SACCADE,  0)) for f in sorted_frames])
 
     # Convert pupil diameter metres → mm; mask low-quality frames
     pupil_mm = pupil_raw * 1000.0
-    bad = np.isnan(quality) | (quality < QUALITY_THRESHOLD)
+    threshold = QUALITY_THRESHOLD if quality_threshold is None else quality_threshold
+    bad = np.isnan(quality) | (quality < threshold)
     pupil_mm[bad] = np.nan
 
     duration_s = float(ts[-1] - ts[0]) if n > 1 else 0.0
@@ -273,7 +280,9 @@ def parse_eyemetrics(filepath):
         'pupil_mm':     pupil_mm,
         'quality':      quality,
         'blink_id':     blink_id,
+        'blink_observed': blink_observed,
         'fixation_id':  fixation_id,
+        'fixation_observed': fixation_observed,
         'saccade_id':   saccade_id,
         't0_abs':       float(t0),
         'duration_s':   duration_s,

@@ -13,7 +13,7 @@ import pandas as pd
 
 from HITLS.performance.crosscheck_perf import (
     MIN_FIXATION_S, TASK_TABLE_PATH, _accepted_window_end, _find_best_rule,
-    _manual_task_override, load_task_rules,
+    _manual_task_override, analyse_scenario, load_task_rules,
 )
 from MITLS.eye_movement.aoi_mapping import classify_fixation_to_aoi
 
@@ -30,6 +30,21 @@ TASK_COLUMNS = [
     "seen_aoi", "n_eye_samples_in_window", "decision_crosschecked",
     "decision_productions", "decision_times_s", "decision_status",
 ]
+
+
+def recording_time_origin(path: Path) -> float:
+    """Read the first usable timestamp in a model or pilot crosscheck recording."""
+    with path.open(encoding="utf-8-sig", errors="replace") as stream:
+        header = next(stream, "").split(";", 2)
+        scale = 1e-6 if len(header) > 1 and header[1] == "relative_time_us" else 1.0
+        for line in stream:
+            fields = line.split(";", 6)
+            if len(fields) == 7:
+                try:
+                    return float(fields[1]) * scale
+                except ValueError:
+                    continue
+    raise ValueError(f"No recording timestamps in {path}")
 
 
 def _model_events(run: Path) -> tuple[list[tuple[float, dict]], list[tuple[float, str, bool]], float]:
@@ -67,7 +82,9 @@ def _model_events(run: Path) -> tuple[list[tuple[float, dict]], list[tuple[float
     return sorted(states, key=lambda event: event[0]), sorted(decisions), end
 
 
-def _model_target_intervals(run: Path) -> tuple[list[tuple[float, float, str]], tuple[float, float] | None]:
+def _model_target_intervals(
+    run: Path, *, target_labels: dict[tuple[int, int], str] | None = None,
+) -> tuple[list[tuple[float, float, str]], tuple[float, float] | None]:
     """End each encoded target at the next attention shift or target encoding."""
     with (run / "trace_analyzer" / "trace.txt").open(encoding="utf-8", errors="replace") as stream:
         moves = sorted(float(match[1]) for line in stream if (match := _MOVE.match(line)))
@@ -77,9 +94,10 @@ def _model_target_intervals(run: Path) -> tuple[list[tuple[float, float, str]], 
             fields = line.rstrip().split("\t")
             try:
                 time = float(fields[0])
-                label = classify_fixation_to_aoi(int(fields[2]), int(fields[3]))
+                coordinates = int(fields[2]), int(fields[3])
             except (IndexError, ValueError):
                 continue
+            label = (target_labels or {}).get(coordinates) or classify_fixation_to_aoi(*coordinates)
             # Use the existing crosscheck categories on both sides. In the
             # model, an out-of-box target is the proxy for no_intersection.
             samples[time] = {
@@ -100,7 +118,7 @@ def _model_target_intervals(run: Path) -> tuple[list[tuple[float, float, str]], 
     return intervals, (intervals[0][0], intervals[-1][1])
 
 
-def _model_task_rows(run: Path, condition: str, rules: list, clock: dict) -> list[dict]:
+def _model_task_rows(run: Path, condition: str, rules: list, clock: dict, *, bounds=None) -> list[dict]:
     states, decisions, end = _model_events(run)
     decision_times = [event[0] for event in decisions]
     offset = clock.get("trace_offset_s")
@@ -109,9 +127,15 @@ def _model_task_rows(run: Path, condition: str, rules: list, clock: dict) -> lis
     rows = []
     for index, (start, state) in enumerate(states):
         natural = states[index + 1][0] if index + 1 < len(states) else end
+        if bounds is not None:
+            if not bounds[0] <= start < bounds[1]:
+                continue
+            natural = min(natural, bounds[1])
         if natural <= start:
             continue
         accepted = _accepted_window_end(condition, start, natural)
+        if bounds is not None:
+            accepted = min(accepted, bounds[1])
         procedure, task, value = (str(state.get(k) or "") for k in ("procedure", "task_object", "value"))
         rule = _manual_task_override(procedure, task, value, rules) or _find_best_rule(f"{task} {value}", rules)
         targets = rule.crosscheck_aois if rule else ()
@@ -164,18 +188,22 @@ def _summary(source: str, observation: str, method: str, assessable: int, checke
 
 def build_crosscheck_tables(
     runs: list[Path], participants: list[dict], condition: str, hitls_root: Path,
-    clocks: dict[str, dict],
+    clocks: dict[str, dict], *, analyze_missing_hitls=False, model_bounds=None, hitls_bounds=None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Keep gaze and explicit decision denominators separate."""
     rules = load_task_rules(TASK_TABLE_PATH)
     tasks, summary = [], []
     for run in runs:
         clock = clocks.get(run.name, {})
-        rows = _model_task_rows(run, condition, rules, clock)
+        bounds = (model_bounds or {}).get(run.name)
+        unavailable = run.name in (model_bounds or {}) and bounds is None
+        rows = [] if unavailable else _model_task_rows(run, condition, rules, clock, bounds=bounds)
         tasks.extend(rows)
         for method, key in (("gaze", "gaze_crosschecked"), ("production_decision", "decision_crosschecked")):
             counts = Counter(row[key] for row in rows)
-            status = "gaze_clock_unaligned" if method == "gaze" and clock.get("trace_offset_s") is None else ""
+            status = "matched_task_unavailable" if unavailable else ""
+            if not status and method == "gaze" and clock.get("trace_offset_s") is None:
+                status = "gaze_clock_unaligned"
             summary.append(_summary("MITLS", run.name, method, counts[True] + counts[False], counts[True], status))
     for item in participants:
         pid = item["participant"]
@@ -183,15 +211,33 @@ def build_crosscheck_tables(
         try:
             report, _ = json.JSONDecoder().raw_decode(path.read_text(encoding="utf-8").lstrip())
         except (OSError, ValueError):
-            summary.append(_summary("HITLS", pid, "gaze", 0, 0, "report_unavailable"))
-            continue
+            if not analyze_missing_hitls:
+                summary.append(_summary("HITLS", pid, "gaze", 0, 0, "report_unavailable"))
+                continue
+            report = {}
         assessable = checked = 0
         files = set(item["scenario_files"])
         scenarios = [scenario for scenario in report.get("scenarios", []) if scenario.get("file") in files]
+        if analyze_missing_hitls:
+            found = {scenario["file"] for scenario in scenarios}
+            for filename in sorted(files - found):
+                recording = hitls_root / pid / "scenarios" / filename
+                if recording.is_file():
+                    scenarios.append(analyse_scenario(str(recording), condition, rules))
         for scenario in scenarios:
-            assessable += int(scenario.get("n_assessable", 0))
-            checked += int(scenario.get("n_crosschecked", 0))
-            for task in scenario.get("task_results", []):
+            results = scenario.get("task_results", [])
+            bounds = (hitls_bounds or {}).get((pid, scenario["file"]))
+            if bounds is None:
+                assessable += int(scenario.get("n_assessable", 0))
+                checked += int(scenario.get("n_crosschecked", 0))
+            else:
+                origin = recording_time_origin(hitls_root / pid / "scenarios" / scenario["file"])
+                start, end = (boundary - origin for boundary in bounds)
+                # Saved task onsets are rounded to milliseconds.
+                results = [task for task in results if start - 0.00051 <= task["task_start_s"] < end - 0.00051]
+                assessable += sum(task.get("crosschecked") is not None for task in results)
+                checked += sum(task.get("crosschecked") is True for task in results)
+            for task in results:
                 tasks.append({
                     **{key: task.get(key) for key in TASK_COLUMNS if key in task},
                     "source": "HITLS", "observation_id": pid, "scenario": scenario["file"],

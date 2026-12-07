@@ -146,6 +146,8 @@ def _scenario_observations(
     rules_by_key: dict[tuple[str, str, str], list[dict]],
     *,
     timeline_tasks: list[dict] | None = None,
+    aligned_events: list[dict] | None = None,
+    bound_to_endpoint: bool = False,
 ) -> tuple[list[dict], list[dict]]:
     # Local import avoids a module-import cycle while sharing the exact timing
     # alignment (including aborted-fragment handling) with condition validation.
@@ -153,7 +155,9 @@ def _scenario_observations(
 
     is_hitls = side == "HITLS"
     exists = path.is_file()
-    states = _aligned_events(path, allow_partial=is_hitls) if exists else None
+    states = aligned_events
+    if states is None and exists:
+        states = _aligned_events(path, allow_partial=is_hitls)
     if not is_hitls and (not states or len(states) < 2):
         return [], []
     if states:
@@ -169,6 +173,9 @@ def _scenario_observations(
         if event.get("requires_value_change")
     }
     rows = _stream_rows(path, change_sources) if states else []
+    endpoint_s = states[-1]["timestamp"] if states and bound_to_endpoint else None
+    if endpoint_s is not None:
+        rows = [row for row in rows if states[0]["timestamp"] <= row["timestamp"] < endpoint_s]
     partial_end_s = (
         max(row["timestamp"] for row in rows)
         if coverage == "partial" and rows else None
@@ -183,6 +190,8 @@ def _scenario_observations(
     }
 
     for task_order, state in enumerate(states or []):
+        if endpoint_s is not None and state["timestamp"] >= endpoint_s:
+            break
         following = states[task_order + 1] if task_order + 1 < len(states) else None
         nominal_end_s = following["timestamp"] if following is not None else (
             partial_end_s if partial_end_s is not None else state["timestamp"]
@@ -249,6 +258,9 @@ def _scenario_observations(
                     for field in ("interaction", "human_role")
                 )
             ]
+            if endpoint_s is not None:
+                event_windows = [(spec, max(start, states[0]["timestamp"]), min(end, endpoint_s))
+                                 for spec, start, end in event_windows]
             matching_start_s = min(
                 (start for _, start, _ in event_windows),
                 default=state["timestamp"] - anticipation_s,
@@ -364,6 +376,8 @@ def analyze_action_latency(
     runs: list[Path], participants: list[dict], hitls_root: Path,
     mapping_path: Path = DEFAULT_MAPPING,
     *, exclude_outliers: bool = True, timeline_tasks: list[dict] | None = None,
+    model_alignment_overrides: dict[str, list[dict]] | None = None,
+    hitls_partial_scenarios: set[tuple[str, str]] = frozenset(),
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Return action audit frames and optionally collect all aligned task onsets."""
     from model_validation.condition_validation import _hitls_recording_path
@@ -378,8 +392,10 @@ def analyze_action_latency(
     for run in runs:
         path = run / "team-analyzer" / "cassandra_converted.csv"
         if path.is_file():
+            override = (model_alignment_overrides or {}).get(run.name)
             found, missing_map = _scenario_observations(
                 path, "MITLS", run.name, "", rules_by_key, timeline_tasks=timeline_tasks,
+                aligned_events=override, bound_to_endpoint=override is not None,
             )
             observations.extend(found)
             unmapped.extend(missing_map)
@@ -394,6 +410,7 @@ def analyze_action_latency(
                 participant,
                 rules_by_key,
                 timeline_tasks=timeline_tasks,
+                bound_to_endpoint=(participant, scenario_file) in hitls_partial_scenarios,
             )
             observations.extend(found)
             unmapped.extend(missing_map)
