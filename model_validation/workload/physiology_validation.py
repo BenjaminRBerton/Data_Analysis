@@ -273,10 +273,32 @@ def _match_task_means(workload_means, human_means):
     return comparison
 
 
+def _with_tarc_allocations(frame, run, pairs):
+    """Retain the pooled TARC observations and add verified allocation labels."""
+    if not pairs or frame.empty:
+        return frame
+    audit = pd.read_csv(run / "allocation_verification.csv", usecols=["tarc", "participant", "status"])
+    labels = audit[audit["status"].eq("paired")].drop_duplicates("participant").set_index("participant")["tarc"]
+    tarc = frame[frame["condition"].eq("TARC")].copy()
+    pilots = tarc["unit_id"].map(pairs).fillna(tarc["unit_id"])
+    tarc["condition"] = pilots.map(labels)
+    return pd.concat([frame, tarc.dropna(subset=["condition"])], ignore_index=True)
+
+
+def _write_comparison(frame, name, data_dir, manifest):
+    fixed = frame["condition"].isin(manifest)
+    frame[fixed].to_csv(data_dir / name, index=False)
+    if (~fixed).any():
+        frame[~fixed].to_csv(data_dir / f"tarc_allocations_{name}", index=False)
+    return frame[fixed]
+
+
 def run_exploration(run: Path, *, pupil_quality_above: float | None = None, blink_only: bool = False) -> None:
     if pupil_quality_above is not None and not 0 <= pupil_quality_above < 1:
         raise ValueError("Pupil quality threshold must be in [0, 1)")
-    manifest = json.loads((run / "validation_manifest.json").read_text(encoding="utf-8"))["conditions"]
+    validation = json.loads((run / "validation_manifest.json").read_text(encoding="utf-8"))
+    manifest = validation["conditions"]
+    pairs = validation.get("tarc_model_pilot_pairs", {})
     eye = _existing_analyzer("hitls_eyemetrics", HITLS / "eye-tracking" / "eyemetrics.py")
     include_blinks = pupil_quality_above is None
     quality = DEFAULT_PUPIL_QUALITY_ABOVE if pupil_quality_above is None else pupil_quality_above
@@ -301,7 +323,7 @@ def run_exploration(run: Path, *, pupil_quality_above: float | None = None, blin
         if include_hrv:
             hrv_rows.extend(dict(condition=condition, **row)
                             for row in _human_hrv(human, hrv, alignment["per_participant"]))
-    workload = pd.DataFrame(workload_rows)
+    workload = _with_tarc_allocations(pd.DataFrame(workload_rows), run, pairs)
     workload[TASK_KEYS] = workload[TASK_KEYS].fillna("")
     workload_tasks = _collapse(workload[workload["level"].eq("task")], TASK_KEYS,
                                "utilization_pct", order=True)
@@ -309,26 +331,27 @@ def run_exploration(run: Path, *, pupil_quality_above: float | None = None, blin
     if pupil_quality_above is not None and quality != DEFAULT_PUPIL_QUALITY_ABOVE:
         output /= f"pupil_quality_gt_{quality}"
     data_dir = physiology_data(output)
-    if not blink_only:
-        pupil = pd.DataFrame(pupil_rows)
+    if not blink_only and pupil_rows:
+        pupil = _with_tarc_allocations(pd.DataFrame(pupil_rows), run, pairs)
         pupil[TASK_KEYS] = pupil[TASK_KEYS].fillna("")
         pupil_comparison = _match_task_means(workload_tasks, _collapse(pupil, TASK_KEYS, "pupil_change_mm"))
-        pupil_comparison.to_csv(data_dir / "task_pupil_comparison.csv", index=False)
+        _write_comparison(pupil_comparison, "task_pupil_comparison.csv", data_dir, manifest)
     if blink_rows:
         blinks = pd.DataFrame(blink_rows)
         blinks[TASK_KEYS] = blinks[TASK_KEYS].fillna("")
         blinks.to_csv(data_dir / "task_blink_observations.csv", index=False)
-        blink_comparison = _match_task_means(workload_tasks, _collapse_blinks(blinks))
-        blink_comparison.to_csv(data_dir / "task_blink_comparison.csv", index=False)
+        blink_comparison = _match_task_means(workload_tasks, _collapse_blinks(_with_tarc_allocations(blinks, run, pairs)))
+        _write_comparison(blink_comparison, "task_blink_comparison.csv", data_dir, manifest)
     elif include_blinks:
         print("No task windows met the blink-signal coverage requirements.")
-    if include_hrv:
+    if include_hrv and hrv_rows:
         procedure_keys = ["condition", "procedure"]
         hrv_comparison = _collapse(workload[workload["level"].eq("procedure")], procedure_keys,
                                   "utilization_pct").merge(
-            _collapse(pd.DataFrame(hrv_rows), procedure_keys, "rmssd_ms"), on=procedure_keys,
+            _collapse(_with_tarc_allocations(pd.DataFrame(hrv_rows), run, pairs), procedure_keys, "rmssd_ms"),
+            on=procedure_keys,
         )
-        hrv_comparison.to_csv(data_dir / "procedure_hrv_comparison.csv", index=False)
+        hrv_comparison = _write_comparison(hrv_comparison, "procedure_hrv_comparison.csv", data_dir, manifest)
         workload_bars(hrv_comparison, "rmssd_ms", "HITLS RMSSD (ms)", output / "procedure_workload_hrv.png",
                       "Heart-rate variability and model workload by procedure", groups=list(manifest),
                       subtitle="First eligible continuous 60-second window per procedure.")
@@ -337,7 +360,7 @@ def run_exploration(run: Path, *, pupil_quality_above: float | None = None, blin
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", type=Path, help="Existing three-condition validation run directory")
+    parser.add_argument("run", type=Path, help="Existing validation run directory")
     measure = parser.add_mutually_exclusive_group()
     measure.add_argument("--pupil-quality-above", type=float, metavar="FRACTION",
                          help="Run pupil only at this threshold. The default full analysis uses > 0.50.")

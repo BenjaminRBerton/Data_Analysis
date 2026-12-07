@@ -27,7 +27,6 @@ DETAIL_FILES = (
     "mitls_timing_observations", "hitls_timing_observations", "aoi_hierarchy_mitls",
     "aoi_hierarchy_hitls", "task_timing_observations", "action_latency_observations",
     "crosscheck_observation_summary", "crosscheck_task_observations", "mitls_gaze_clock_alignment",
-    "workload_observations",
 )
 
 

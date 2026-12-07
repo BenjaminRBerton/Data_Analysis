@@ -12,12 +12,16 @@ import pandas as pd
 from scipy.stats import friedmanchisquare, kruskal, mannwhitneyu, wilcoxon
 from statsmodels.stats.multitest import multipletests
 
-from model_validation.condition_validation import GAZE_AOI_ORDER, PROCEDURE_ORDER, ROOT, TIMING_OTHER_PROCEDURE
+from model_validation.condition_validation import (
+    GAZE_AOI_ORDER, MITLS_OUTPUT, PROCEDURE_ORDER, ROOT, TIMING_OTHER_PROCEDURE,
+    _aligned_events, _te_production_rate,
+)
 from model_validation.crosscheck_progress import write_crosscheck_progress
 from model_validation.error_detection_comparison import error_report_section, write_error_detection_comparison
 from model_validation.outliers import outlier_mask
 from model_validation.shared.stats import pearson_r, rmse, spearman_r
 from model_validation.three_condition_validation import CONDITIONS
+from model_validation.variability import CHECK_TASKS, LATENCY_CUES, shared_crosscheck_rates, write_variability
 
 SIDES = ("MITLS", "HITLS")
 COLORS = dict(zip(SIDES, ("#C44E52", "#4878CF")))
@@ -29,6 +33,7 @@ DOMAIN_UNITS = {
     "scenario_timing": "s", "procedure_timing": "s", "task_timing": "s", "action_latency": "s",
     "scenario_aoi": "pp", "procedure_aoi": "pp", "task_aoi": "pp", "crosscheck": "pp",
     "crosscheck_decision": "pp", "workload_proxy": "scale points", "jae": "JAE index",
+    "te_production_rate": "productions/min",
 }
 TUKEY_DOMAINS = {"task_timing", "action_latency", "scenario_aoi", "procedure_aoi", "task_aoi"}
 EXCLUDED_ACTION_MAPPINGS = {
@@ -73,7 +78,26 @@ AOI_LABELS = {
 }
 
 
-def _extract_recordings(directory, manifest):
+def _outcome_conditions(conditions, domain):
+    return tuple(c for c in conditions if c != "TARC" or domain != "workload_proxy")
+
+
+def _legacy_te_rate(row):
+    """Recover the original aligned span from older timing exports."""
+    duration = pd.to_numeric(row.get("raw_aligned_scenario_s"), errors="coerce")
+    if not np.isfinite(duration) or duration <= 0:
+        return np.nan
+    archive = MITLS_OUTPUT / "old_output"
+    for root in (MITLS_OUTPUT, archive, *archive.glob("????_??_??")):
+        path = root / row["source"] / "team-analyzer" / "cassandra_converted.csv"
+        if path.is_file():
+            events = _aligned_events(path, allow_partial=True)
+            if events:
+                return _te_production_rate(path, [events[0], {"timestamp": events[0]["timestamp"] + duration}])
+    return np.nan
+
+
+def _extract_recordings(directory, manifest, condition):
     """Reshape existing domain observations without inheriting detail-plot outlier flags."""
     def read(name):
         try:
@@ -96,6 +120,12 @@ def _extract_recordings(directory, manifest):
                 procedure="" if scenario else column, metric="elapsed", value=timing[column],
                 primary_eligible=eligible,
             )
+        if side == "MITLS":
+            rates = timing["te_productions_per_min"] if "te_productions_per_min" in timing else timing.apply(
+                _legacy_te_rate, axis=1,
+            )
+            yield timing.assign(side=side, domain="te_production_rate", metric="t-e",
+                                value=rates)
 
         aoi = read(f"aoi_hierarchy_{side.lower()}")
         if not aoi.empty:
@@ -129,8 +159,9 @@ def _extract_recordings(directory, manifest):
         metric=lambda d: d["method"], value=lambda d: d["rate_pct"],
         primary_eligible=crosscheck["status"].eq("assessed"),
     )
-    workload = read("workload_observations")
-    yield workload[workload["metric"].isin(WORKLOAD_CHANNELS)].assign(domain="workload_proxy")
+    if condition != "TARC":
+        workload = read("workload_observations")
+        yield workload[workload["metric"].isin(WORKLOAD_CHANNELS)].assign(domain="workload_proxy")
 
     if not manifest["model_aggregate"]:
         return
@@ -150,7 +181,7 @@ def _unit_tables(details, manifests):
                    "recording_coverage"]
     observations = []
     for condition, directory in details.items():
-        for frame in _extract_recordings(directory, manifests[condition]):
+        for frame in _extract_recordings(directory, manifests[condition], condition):
             if not frame.empty:
                 observations.append(frame.assign(condition=condition).reindex(columns=raw_columns))
     raw = pd.concat(observations, ignore_index=True)
@@ -186,7 +217,7 @@ def _pair_custom_condition(units, manifests):
     mapping = manifests.get("TARC", {}).get("model_pilot_pairs")
     if not mapping:
         return units
-    custom = units[units["condition"].eq("TARC")].copy()
+    custom = units[units["condition"].eq("TARC") & units["domain"].ne("te_production_rate")].copy()
     model = custom["side"].eq("MITLS")
     custom.loc[model, "unit_id"] = custom.loc[model, "unit_id"].map(mapping)
     paired_keys = ["condition", *CELL_KEYS, "unit_id"]
@@ -194,12 +225,12 @@ def _pair_custom_condition(units, manifests):
         value=("value", "mean"), occurrences=("occurrences", "sum"),
     )
     return _restrict_custom_pairs(pd.concat([
-        units[~units["condition"].eq("TARC")], custom,
+        units[units["condition"].ne("TARC") | units["domain"].eq("te_production_rate")], custom,
     ], ignore_index=True))
 
 
 def _restrict_custom_pairs(units):
-    is_custom = units["condition"].eq("TARC")
+    is_custom = units["condition"].eq("TARC") & units["domain"].ne("te_production_rate")
     custom = units[is_custom]
     shared = custom.groupby(["condition", *CELL_KEYS, "unit_id"])["side"].transform("nunique").eq(2)
     return pd.concat([units[~is_custom], custom[shared]], ignore_index=True)
@@ -287,7 +318,8 @@ def _profiles(cells, conditions=CONDITIONS):
         scalar = sample_cells[sample_cells["domain"].isin(SCALAR_DOMAINS)]
         for (domain, metric, units), group in scalar.groupby(["domain", "metric", "units"], sort=False):
             scores = _scores(group)
-            if len(conditions) < 3 or scores["matched_cells"] != len(conditions):
+            expected = len(_outcome_conditions(conditions, domain))
+            if expected < 3 or scores["matched_cells"] != expected:
                 scores.update(pearson_r=np.nan, spearman_rho=np.nan)
             rows.append(dict(sample=sample, profile="condition_trend", condition="all", domain=domain,
                              units=units, metric=metric, **scores))
@@ -328,12 +360,13 @@ def _statistical_tests(primary, conditions=CONDITIONS):
         ["side", "domain", "metric"], sort=False
     ):
         labels = dict(side=side, domain=domain, metric=metric)
-        if len(conditions) < 2:
+        outcome_conditions = _outcome_conditions(conditions, domain)
+        if len(outcome_conditions) < 3:
             continue
         if side == "HITLS":
-            paired = group.pivot(index="unit_id", columns="condition", values="value").reindex(columns=conditions)
+            paired = group.pivot(index="unit_id", columns="condition", values="value").reindex(columns=outcome_conditions)
             paired = paired.dropna()
-            arrays = [paired[condition].to_numpy() for condition in conditions]
+            arrays = [paired[condition].to_numpy() for condition in outcome_conditions]
             if len(paired) < 5:
                 continue
             if np.all(paired.to_numpy() == paired.to_numpy()[:, :1]):
@@ -342,18 +375,18 @@ def _statistical_tests(primary, conditions=CONDITIONS):
                 statistic, p_value = friedmanchisquare(*arrays)
             add("condition_omnibus", "Friedman", statistic, p_value, **labels, condition="all",
                 n_a=len(paired), n_b=len(paired), n_c=len(paired),
-                effect=statistic / (len(paired) * (len(conditions) - 1)), effect_type="Kendall W",
+                effect=statistic / (len(paired) * (len(outcome_conditions) - 1)), effect_type="Kendall W",
                 paired_ids=" ".join(paired.index))
         else:
             arrays = [group.loc[group["condition"].eq(condition), "value"].to_numpy()
-                      for condition in conditions]
+                      for condition in outcome_conditions]
             if min(map(len, arrays)) < 5:
                 continue
             statistic, p_value = (0.0, 1.0) if np.ptp(np.concatenate(arrays)) == 0 else kruskal(*arrays)
             add("condition_omnibus", "Kruskal–Wallis", statistic, p_value, **labels, condition="all",
                 n_a=len(arrays[0]), n_b=len(arrays[1]), n_c=len(arrays[2]))
 
-        for (a, va), (b, vb) in combinations(zip(conditions, arrays), 2):
+        for (a, va), (b, vb) in combinations(zip(outcome_conditions, arrays), 2):
             if side == "HITLS":
                 # Round differences only for rank ties due to floating-point subtraction.
                 difference = np.round(va - vb, 12)
@@ -430,8 +463,9 @@ def _plot_conditions(primary, output, conditions=CONDITIONS):
     )
     rng = np.random.default_rng(0)
     for ax, ((domain, metric), group) in zip(axes.flat, groups):
+        shown_conditions = _outcome_conditions(conditions, domain)
         for side, offset in zip(SIDES, (-0.17, 0.17)):
-            for index, condition in enumerate(conditions):
+            for index, condition in enumerate(shown_conditions):
                 values = group.loc[
                     group["side"].eq(side) & group["condition"].eq(condition), "value"
                 ].to_numpy()
@@ -454,7 +488,8 @@ def _plot_conditions(primary, output, conditions=CONDITIONS):
                            edgecolor="white", linewidth=0.75, zorder=4)
         title = {
             "scenario_timing": "Aligned scenario duration",
-            "crosscheck": "Gaze crosscheck rate",
+            "crosscheck": (f"Gaze crosscheck rate ({len(CHECK_TASKS)} shared tasks)"
+                           if metric == "shared_tasks" else "Gaze crosscheck rate"),
         }
         workload = {
             "weighted_score": "Overall utilization / weighted NASA-TLX",
@@ -464,8 +499,8 @@ def _plot_conditions(primary, output, conditions=CONDITIONS):
         }
         ax.set(title=title.get(domain, workload.get(metric, metric)),
                ylabel="%" if domain.startswith("crosscheck") else DOMAIN_UNITS[domain],
-               xlim=(-0.45, len(conditions) - 0.55))
-        ax.set_xticks(range(len(conditions)), conditions)
+               xlim=(-0.45, len(shown_conditions) - 0.55))
+        ax.set_xticks(range(len(shown_conditions)), shown_conditions)
         ax.grid(axis="y", color="#D9D9D9", linewidth=0.6, alpha=0.65, zorder=0)
     for ax in list(axes.flat)[len(groups):]:
         ax.set_visible(False)
@@ -649,21 +684,14 @@ def _write_tarc_agreement(primary, output, labels):
     paired["bias"] = paired["mitls_mean"] - paired["hitls_mean"]
     paired["absolute_error"] = paired["bias"].abs()
     paired["ape_pct"] = (100 * paired["absolute_error"] / paired["hitls_mean"]).where(
-        paired["hitls_mean"].gt(0) & ~paired["domain"].isin({"action_latency", "workload_proxy"}),
+        paired["hitls_mean"].gt(0) & paired["domain"].ne("action_latency"),
     )
     paired.to_csv(output / "tarc_paired_values.csv", index=False)
     rows = []
-    for keys, group in paired.groupby(["unit_id", "domain"]):
-        pilot, domain = keys
-        if domain == "workload_proxy":
-            continue
+    for (pilot, domain), group in paired.groupby(["unit_id", "domain"]):
         rows.append(dict(tarc=labels[pilot], participant=pilot, domain=domain, metric="", **_scores(group)))
     for domain, group in paired.groupby("domain"):
-        if domain == "workload_proxy":
-            for metric, subset in group.groupby("metric"):
-                rows.append(dict(tarc="Pooled", participant="", domain=domain, metric=metric, **_scores(subset)))
-        else:
-            rows.append(dict(tarc="Pooled", participant="", domain=domain, metric="", **_scores(group)))
+        rows.append(dict(tarc="Pooled", participant="", domain=domain, metric="", **_scores(group)))
     result = pd.DataFrame(rows)
     result.insert(result.columns.get_loc("pearson_r") + 1, "r_squared", result["pearson_r"].pow(2))
     result.to_csv(output / "tarc_paired_metrics.csv", index=False)
@@ -748,16 +776,20 @@ def write_analysis(output, details):
         labels = {pilot: "-".join(name.split("_")[1].split("-")[:2]) for name, pilot in ids.items()}
         tarc_metrics = _write_tarc_agreement(primary, output, labels)
     primary_cells = cells[cells["sample"].eq("primary")]
+    crosscheck_panel = _pair_custom_condition(shared_crosscheck_rates(details, CELL_KEYS), manifests)
     _plot_profiles(primary_cells, figures, conditions)
-    _plot_conditions(primary, figures, conditions)
+    _plot_conditions(pd.concat([primary, crosscheck_panel], ignore_index=True), figures, conditions)
     _plot_outcome_trends(primary_cells, figures, trends)
     write_crosscheck_progress(output, details, manifests.get("TARC", {}).get("model_pilot_pairs"))
-    workload = pd.concat([
-        pd.read_csv(directory / "workload_observations.csv").assign(condition=condition)
-        for condition, directory in details.items()
-    ], ignore_index=True)
-    if len(conditions) >= 3:
-        _plot_workload_correlations(workload, figures, conditions)
+    variability = write_variability(output, primary, alternative, crosscheck_panel, conditions,
+                                    CELL_KEYS, PROCEDURE_ORDER, DOMAIN_UNITS)
+    workload_conditions = _outcome_conditions(conditions, "workload_proxy")
+    if len(workload_conditions) >= 3:
+        workload = pd.concat([
+            pd.read_csv(details[condition] / "workload_observations.csv").assign(condition=condition)
+            for condition in workload_conditions
+        ], ignore_index=True)
+        _plot_workload_correlations(workload, figures, workload_conditions)
     manifest = {
         "conditions": {
             condition: {
@@ -781,6 +813,8 @@ def write_analysis(output, details):
             "procedure_and_task_aoi": "Observed eligible procedure or task windows where gaze is available",
         },
         "excluded_action_latency_mappings": EXCLUDED_ACTION_MAPPINGS,
+        "variability_crosscheck_tasks": CHECK_TASKS,
+        "variability_action_latency_mappings": LATENCY_CUES,
         "methods": "model_validation/three_condition_methods.md",
     }
     if "TARC" in conditions:
@@ -789,7 +823,7 @@ def write_analysis(output, details):
     if all(condition in conditions for condition in CONDITIONS):
         write_error_detection_comparison(output, {c: details[c] for c in CONDITIONS},
                                          {"conditions": {c: manifest["conditions"][c] for c in CONDITIONS}})
-    _write_report(output, manifest, cells, profiles, tests, tarc_metrics=tarc_metrics)
+    _write_report(output, manifest, cells, profiles, tests, variability, tarc_metrics=tarc_metrics)
 
 
 def _correlation_fields(row):
@@ -837,13 +871,12 @@ def _tarc_pilot_agreement_table(tarc_metrics, audit, unmatched_endpoints):
     def table_row(values):
         return "| " + " | ".join(values) + " |"
 
-    headers = ["TARC", "Pilot", "Status", *domains.values(), "Workload", "Mean across domains"]
+    headers = ["TARC", "Pilot", "Status", *domains.values(), "Mean across domains"]
     lines = [
         "", "### Agreement by TARC allocation and pilot", "",
         "Each cell shows **Pearson r / R² (matched feature pairs)**. Correlations require at least three "
-        "pairs and variation in both sources. Scenario duration, scenario gaze crosscheck and each "
-        "NASA-TLX–QN-ACTR workload comparison supply at most one pair per pilot. Their correlations "
-        "are available across pilots in the paired agreement table above.", "",
+        "pairs and variation in both sources. Scenario duration and gaze crosscheck supply at most one pair "
+        "per pilot. Their correlations across pilots appear in the paired agreement table above.", "",
         "The rightmost column averages the available r values and R² values separately with equal weight "
         "per scored domain. Its count is the number of scored domains. Compare these descriptive summaries "
         "across pilots with the same domains scored, and check the sign of r when interpreting R². "
@@ -869,13 +902,13 @@ def _tarc_pilot_agreement_table(tarc_metrics, audit, unmatched_endpoints):
         if scores is None and row.participant in unmatched_endpoints:
             status = "MITLS endpoint task missing"
         summary = mean_cell(scores) if scores is not None else "—"
-        lines.append(table_row([row.tarc, row.participant, status, *result, "—", summary]))
+        lines.append(table_row([row.tarc, row.participant, status, *result, summary]))
     means = [mean_cell(individual[individual["domain"].eq(domain)]) for domain in domains]
-    lines.append(table_row(["**Mean across pilots**", "—", "—", *means, "—", "—"]))
+    lines.append(table_row(["**Mean across pilots**", "—", "—", *means, "—"]))
     return lines
 
 
-def _write_report(output, manifest, cells, profiles, tests, *, tarc_metrics=None):
+def _write_report(output, manifest, cells, profiles, tests, variability, *, tarc_metrics=None):
     conditions = tuple(manifest["conditions"])
     lines = [
         "# MITLS vs HITLS validation", "",
@@ -918,6 +951,8 @@ def _write_report(output, manifest, cells, profiles, tests, *, tarc_metrics=None
     }
     for condition in conditions:
         values = [str(counts.get((condition, *column), 0)) for column in coverage_columns]
+        if condition == "TARC":
+            values[-1] = "—"
         lines.append(f"| {condition} | {' | '.join(values)} |")
     lines.extend(["", "## Aligned scenario duration and gaze crosscheck", "",
                   "| Outcome | Condition | MITLS mean (n) | HITLS mean (n) | MITLS − HITLS |",
@@ -939,6 +974,21 @@ def _write_report(output, manifest, cells, profiles, tests, *, tarc_metrics=None
         last_count = manifest["conditions"][condition]["hitls_last_recorded_endpoint_count"]
         lines.append(f"| {condition} | {main.hitls_mean:.2f} s ({main.hitls_n}) | "
                      f"{alternate.hitls_mean:.2f} s ({alternate.hitls_n}) | {last_count} |")
+    lines.extend(variability)
+    model_metrics = {"jae": "JAE", "te_production_rate": "t-e production rate"}
+    model_only = cells[cells["sample"].eq("primary") & cells["domain"].isin(model_metrics) & cells["mitls_n"].gt(0)]
+    if not model_only.empty:
+        lines.extend([
+            "", "## MITLS-only execution metrics", "",
+            "The t-e production rate counts selected Cognitive_Model productions whose names begin with "
+            "`t-e-`, per minute of aligned scenario time.", "",
+            "| Metric | Condition | Runs | Mean | SD |",
+            "|---|---|---:|---:|---:|",
+        ])
+        for row in model_only.itertuples():
+            sd = f"{row.mitls_sd:.3f}" if np.isfinite(row.mitls_sd) else "—"
+            lines.append(f"| {model_metrics[row.domain]} ({row.units}) | {row.condition} | "
+                         f"{row.mitls_n} | {row.mitls_mean:.3f} | {sd} |")
     shared_heading = (
         "Agreement over shared features using group means" if "TARC" in conditions
         else "Agreement over features present in every condition"
@@ -986,10 +1036,9 @@ def _write_report(output, manifest, cells, profiles, tests, *, tarc_metrics=None
             "|---|---:|---:|---:|---:|---:|---:|",
         ])
         paired = tarc_metrics[tarc_metrics["tarc"].eq("Pooled")]
-        for domain in (*overall_labels, "crosscheck", "workload_proxy"):
+        for domain in (*overall_labels, "crosscheck"):
             for row in paired[paired["domain"].eq(domain)].itertuples():
-                label = (workload_outcomes[row.metric] if domain == "workload_proxy"
-                         else overall_labels.get(domain, "Gaze crosscheck"))
+                label = overall_labels.get(domain, "Gaze crosscheck")
                 mape = f"{row.mape_pct:.2f} ({row.mape_cells})" if row.mape_cells else "—"
                 lines.append(f"| {label} | {row.matched_cells} | {row.rmse:.2f} {DOMAIN_UNITS[domain]} | "
                              f"{mape} | {' | '.join(_correlation_fields(row))} |")
@@ -1032,21 +1081,22 @@ def _write_report(output, manifest, cells, profiles, tests, *, tarc_metrics=None
         "Gaze crosscheck and workload outcomes are shown under Condition trends.",
     ])
     trend_scope = (
-        "Each correlation uses the three fixed-condition means and one TARC group mean. "
+        "Timing and gaze correlations use the three fixed-condition means and one TARC group mean. "
         if "TARC" in conditions and len(conditions) == 4 else
         "A single TARC group mean is available for each outcome. "
         if conditions == ("TARC",) else f"Each correlation is based on {len(conditions)} condition means. "
     )
-    lines.extend(["", "## Condition trends", "",
-                  trend_scope +
-                  "Workload comparisons use NASA-TLX ratings and QN-ACTR utilization on their respective 0–100 scales.", "",
+    workload_scope = ("Workload comparisons use NASA-TLX and QN-ACTR utilization for TARS, TARP-F, and TARP-S."
+                      if len(_outcome_conditions(conditions, "workload_proxy")) >= 3 else "")
+    lines.extend(["", "## Condition trends", "", (trend_scope + workload_scope).strip(), "",
                   "| Outcome | RMSE | MAPE % | Pearson r | R² | Spearman ρ |",
                   "|---|---:|---:|---:|---:|---:|"])
     trends = profiles[
         profiles["sample"].eq("primary") & profiles["profile"].eq("condition_trend")
-        & profiles["matched_cells"].eq(len(conditions))
     ]
     for row in trends.itertuples():
+        if row.matched_cells != len(_outcome_conditions(conditions, row.domain)):
+            continue
         label = (
             workload_outcomes[row.metric] if row.domain == "workload_proxy"
             else outcomes.get(row.domain, row.metric.replace("_", " ").title())

@@ -514,6 +514,36 @@ def _sum_timing_intervals(included: list[dict] | None) -> dict | None:
     return result
 
 
+def _te_production_rate(path: Path, events: list[dict] | None) -> float:
+    """Count selected t-e productions per minute inside the aligned scenario."""
+    if not events:
+        return np.nan
+    start, end = events[0]["timestamp"], events[-1]["timestamp"]
+    if end <= start:
+        return np.nan
+    with path.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream, delimiter=";")
+        fields = set(reader.fieldnames or [])
+        if not {"agent", "source", "value"} <= fields:
+            return np.nan
+        field = "timestamp" if "timestamp" in fields else "relative_time_us"
+        if field not in fields:
+            return np.nan
+        scale = 1 if field == "timestamp" else 1_000_000
+        count = 0
+        for row in reader:
+            if row["agent"] != "Cognitive_Model" or row["source"] != "production_selected":
+                continue
+            if not (row["value"] or "").strip().casefold().startswith("t-e-"):
+                continue
+            try:
+                timestamp = float(row[field]) / scale
+            except (ValueError, TypeError):
+                continue
+            count += start <= timestamp < end
+    return 60 * count / (end - start)
+
+
 def _timing_intervals(events: list[dict]) -> Iterable[tuple[dict, float, bool]]:
     """Classify intervals after pairing original onsets so neighbors retain their durations."""
     for current, following in zip(events, events[1:]):
@@ -942,8 +972,9 @@ def _timing_rows(
 
     for run in runs:
         override = (model_alignment_overrides or {}).get(run.name)
-        timing = (_stream_timing(run / "team-analyzer" / "cassandra_converted.csv")
-                  if override is None else _sum_timing_intervals(override))
+        path = run / "team-analyzer" / "cassandra_converted.csv"
+        events = _aligned_events(path) if override is None else override
+        timing = _sum_timing_intervals(events)
         endpoint = "gear_handle_up" if timing else "unalignable"
         endpoint_fields = {}
         if override is not None:
@@ -962,6 +993,7 @@ def _timing_rows(
         if model_observations is not None:
             model_observations.append({
                 "source": run.name, "endpoint": endpoint, **endpoint_fields,
+                "te_productions_per_min": _te_production_rate(path, events),
                 **(timing or dict.fromkeys(metric_order)),
             })
         if timing is None:
@@ -2006,8 +2038,10 @@ def run_condition_validation(
         model_crosscheck_bounds[run.name] = bounds
         offset = mitls_gaze_alignment.get(run.name, {}).get("trace_offset_s")
         model_trace_bounds[run.name] = (bounds[0] + offset, bounds[1] + offset) if offset is not None else None
-    workload_observations = [] if export_unit_observations else None
-    rows.extend(_workload_rows(runs, participants, base_condition, workload_observations, model_trace_bounds))
+    workload_observations = None
+    if base_condition != "TARC":
+        workload_observations = [] if export_unit_observations else None
+        rows.extend(_workload_rows(runs, participants, base_condition, workload_observations, model_trace_bounds))
     for _, aoi_row in aoi_comparisons[
         aoi_comparisons["level"] == "scenario"
     ].iterrows():
@@ -2051,7 +2085,8 @@ def run_condition_validation(
     )
     if export_unit_observations:
         pd.DataFrame(model_timing_observations).to_csv(output / "mitls_timing_observations.csv", index=False)
-        pd.DataFrame(workload_observations).to_csv(output / "workload_observations.csv", index=False)
+        if workload_observations is not None:
+            pd.DataFrame(workload_observations).to_csv(output / "workload_observations.csv", index=False)
         pd.DataFrame(task_observations, columns=[
             "side", "source", "procedure", "task_object", "task_value",
             "duration_s", "excluded_outlier",
@@ -2340,10 +2375,11 @@ def run_condition_validation(
         "and participants are retained only as the samples underlying each mean.",
         "",
         "For a runway-specific selection, scenario-level timing, eye movement,",
-        "and crosscheck data are filtered by runway. NASA-TLX remains a",
-        "condition-level measure and is restricted by participant membership.",
-        "Workload pairs are construct-level proxies on nominally comparable",
-        "0-100 scales; their tests are exploratory rather than equivalence tests.",
+        "and crosscheck data are filtered by runway.",
+        *([] if base_condition == "TARC" else [
+            "NASA-TLX is a condition-level measure restricted by participant membership.",
+            "NASA-TLX and model utilization are exploratory workload proxies on 0-100 scales.",
+        ]),
         "Model repetitions and participants are independent samples; the reported",
         "Mann-Whitney tests must not be interpreted as paired comparisons.",
         "",

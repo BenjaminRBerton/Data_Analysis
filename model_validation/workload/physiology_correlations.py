@@ -148,7 +148,8 @@ def _plot(stats, output):
         ax.axhline(7.5, color="white", linewidth=2)
         ax.axvline(3.5, color="white", linewidth=2)
     fig.colorbar(heatmap, ax=axes, ticks=[-1, -0.5, 0, 0.5, 1], shrink=0.88, label="Correlation")
-    fig.suptitle("QN-ACTR utilization and pilot physiology across TARS, TARP-F, and TARP-S", fontsize=16)
+    conditions = ", ".join(stats.loc[stats["condition"].ne("Pooled"), "condition"].unique())
+    fig.suptitle(f"QN-ACTR utilization and pilot physiology across {conditions}", fontsize=16)
     fig.supxlabel("n is the number of matched tasks, procedures, or adjacent-bin changes. "
                   "Gray cells have fewer than three pairs or a constant series.\n"
                   "* 30 s RMSSD is a sensitivity analysis. Adjacent-bin comparisons use the same contributors in both bins.",

@@ -85,6 +85,8 @@ Run `.venv/bin/python -m model_validation.workload.attention_workload_validation
 
 Run `.venv/bin/python -m model_validation.workload.physiology_validation <run-directory>` to generate the default pupil, blink, and procedure HRV figures. The pupil analysis uses SmartEye quality strictly greater than 0.50, excludes blink frames, and requires at least one valid second and at least 50% coverage of the task. A custom threshold can be run with `--pupil-quality-above`.
 
+`run_all.py --four-condition` launches the full exploratory physiology suite after validation. Run `.venv/bin/python -m model_validation.workload.physiology_suite <run-directory>` to add the full suite to an existing report. The standard tables retain pooled TARC, and `tarc_allocations_*.csv` tables show eligible measurements for each verified allocation and its corresponding pilot.
+
 ### Windows, eligibility, and aggregation
 
 - Task windows begin at the selected task onset and end at the next onset. The gear-up event is the end boundary. Recordings that end at a last recorded task contribute to scenario-level analyses in the main report. The comparison here inherits the complete-endpoint rule for task and procedure analyses. Model times use the validated ACT-R trace clock.
@@ -151,6 +153,19 @@ The cross-condition report compares model cue inspection with the previously cod
 
 HITLS crosschecks use the saved error-analysis criteria. Altitude uses any PFD hit during Select Altitude and flaps uses any ND hit during Takeoff Clearance. Winds uses the manual coding. The HITLS flap rows therefore have a different visual cue definition and window from MITLS. Altitude and flaps correction reflect the aircraft state at Airspeed’s alive. Winds detection uses the manual detection flag. Available correction scores are kept even when the gaze outcome is missing. Each measure uses its own assessable denominator. The chart reports descriptive counts and rates.
 
+## MITLS-only execution metrics
+
+The t-e production rate counts selected Cognitive_Model productions starting with `t-e-` per minute from the aligned scenario start to the endpoint, excluding the endpoint itself. TARC uses the matched scenario endpoint when available. The report shows the run count, mean, and sample SD alongside any available JAE, which remains a separate measure.
+
+## Variability within and between conditions
+
+The variability tables use the primary unit-level values for scenario and procedure duration, scenario and procedure dwell share for PFD, TARS display, ND, and Outside Window, and five mapped action latencies. The mappings span the before-takeoff EICAS check, takeoff throttles, engine-failure gear-up, affected throttle to idle, and immediate action check. Scenario duration also has a gear-up-only endpoint sensitivity. The analysis retains all eligible measurements and reports sample sizes for every feature and source.
+
+- **Within conditions.** Report the sample SD, IQR, and MITLS SD divided by HITLS SD for each condition and feature. A ratio of 1 indicates equal sample SDs. The ratio is undefined when the pilot SD is zero or either sample has fewer than two values. For TARC, compute both SDs across the same verified pilot–allocation pairs. The TARC estimate includes variation across allocations.
+- **Gaze crosscheck panel.** Use eight shared tasks listed in `validation_manifest.json`. A unit must have assessable gaze for all eight. Average repeated assessable occurrences within each task first, then average the eight task scores with equal weight. The underlying gaze export retains its condition-specific windows. The panel aligns task mix and denominator across sources and conditions.
+- **Between conditions.** Each contrast compares the mean change across HITLS pilots with data in both conditions against the difference in MITLS run means. The gap is MITLS change minus HITLS change. The CSV also reports the SD of the HITLS within-pilot changes. TARC is reported within condition because its allocations are pilot-specific.
+- **Intervals.** Use 5,000 fixed-seed bootstrap draws and the 2.5th and 97.5th percentiles. Resample whole pilots and model runs independently for fixed-condition spread and resample pilot–allocation pairs jointly for TARC. For HITLS condition contrasts, resample each pilot's condition change as one unit. MITLS runs are resampled independently within each condition. An interval requires at least five units per source or group and at least 95% finite draws. These intervals are descriptive and pointwise.
+
 ## TARC allocation and four-condition validation
 
 Use `.venv/bin/python model_validation/run_all.py --tarc-validation` for the individual pilot comparisons and pooled TARC report. Use `--four-condition` to add TARC to TARS, TARP-F, and TARP-S. The four-condition command can reuse an explicitly selected `--tarc-run` or `--baseline-run`. It otherwise reuses a fixed-condition baseline only when its selected runs and options match the current requested inputs.
@@ -163,3 +178,4 @@ Use `.venv/bin/python model_validation/run_all.py --tarc-validation` for the ind
 - The individual TARC timing figure displays elapsed durations for procedures with measured time on both sides before the shared finish line. It labels the endpoint procedure when that procedure has measurable time and records the plotted values in `timing_plot_values.csv`.
 - Overall TARC uses one matched contribution per pilot and feature. Average task repetitions within a model run and model runs within the pilot's allocation before comparing sources. The pooled pair table also provides errors and correlations across pilot-by-feature observations. Its task-level rows can contain more observations from pilots with more matched tasks. Descriptive pilot-level correlations for scenario timing and gaze crosscheck appear on the paired figure. For TARC source comparisons, use signed-rank tests on pilot pairs and require at least five pairs. Across-condition HITLS tests use complete participant blocks. The fixed conditions retain their own model and pilot samples.
 - The shared-feature and trend tables use the aggregate TARC group means for comparison with fixed-condition means. The paired TARC agreement table computes errors within each pilot allocation before pooling. Its scenario-duration RMSE squares each pilot's MITLS–HITLS difference, averages those squares across pilots, then takes the square root.
+- NASA-TLX versus QN-ACTR utilization is compared for TARS, TARP-F, and TARP-S.

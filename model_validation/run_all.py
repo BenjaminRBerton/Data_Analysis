@@ -374,7 +374,8 @@ def cli() -> int:
         "--tarc-validation", action="store_true", help="Verify allocations and analyze individual and pooled TARC pairs",
     )
     model_selector.add_argument(
-        "--four-condition", action="store_true", help="Compare TARS, TARP-F, TARP-S and verified pilot-custom TARC",
+        "--four-condition", action="store_true",
+        help="Compare TARS, TARP-F, TARP-S and verified pilot-custom TARC, then run exploratory physiology",
     )
     parser.add_argument("--baseline-run", type=Path, help="Reuse this three-condition run with --four-condition")
     parser.add_argument("--tarc-run", type=Path, help="Reuse this verified TARC run with --four-condition")
@@ -442,6 +443,15 @@ def cli() -> int:
         except (FileNotFoundError, ValueError, KeyError) as exc:
             print(f"\n[ERROR] TARC validation: {exc}", file=sys.stderr)
             return 2
+        if args.four_condition:
+            from model_validation.workload.physiology_suite import run_analysis
+
+            try:
+                run_analysis(output)
+            except (OSError, ValueError, KeyError) as exc:
+                print(f"\n[ERROR] Exploratory physiology: {exc}", file=sys.stderr)
+                print(f"Validation report available at: {output}")
+                return 2
         print(f"\nValidation complete. Output: {output}")
         return 0
     if args.three_condition:
